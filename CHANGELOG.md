@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Recovery email read, replace, remove (D54).** Contracts pinned at `1a1a15e` (`authentication` 0.2.0).
+  - `recoveryEmail()` reads it back masked (Policy READ on `auth_recovery_email`), `RESOURCE_NOT_FOUND` when none.
+  - `setRecoveryEmail()` replacing an existing email needs a `step_up` grant bound to the same action and
+    session; the old email is told (`email_changed`) and `RecoveryEmailChanged` is published.
+  - `removeRecoveryEmail()` needs a `step_up` grant bound `auth.recovery_email.remove`; the email is told
+    (`email_removed`), deleted, audited, and `RecoveryEmailRemoved` is published.
+  - *Setup:* the module's role needs DELETE on `auth_recovery_emails`. Texts gain `email_changed` and `email_removed`.
+  PostgreSQL-tested.
+
 - **First version (D52, contracts amendment v12.1.19, authentication 0.1.0, pinned at `29483fd`).**
   - Phone challenges for five purposes, unbiased codes, attempts, blocks, locks and sliding-window limits.
   - Purpose-bound grants consumed once.

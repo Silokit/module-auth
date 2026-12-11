@@ -23,6 +23,7 @@ Sign people in with their phone number and a one-time code. Keep their sessions 
 - **Devices**: a new device leads to a notice ("notify" mode) or a held session ("hold" mode) until another trusted session answers. A suspicious sign-in, from an untrusted device in a country unlike the recent ones, is always held.
 - **The PERSON**: the first sign-in creates it in the Hub with auth_ref `silokit.phone` and an opaque subject `aus_<ULID>`. The subject does not change when the phone does.
 - **Recovery**: by a proven recovery email, or attested by one person and approved by another before a deadline. The new phone then proves itself with a code.
+- **Recovery email** (D54): set with a code sent to it; read back masked (`recoveryEmail`); replacing or removing it also takes a code to the phone (`step_up`), and the old email is told. A removed email is deleted.
 - **Secrecy**: codes, grants and tokens are never stored in clear, logged, audited, published or thrown. Phones and emails are sealed (XChaCha20-Poly1305) and kept as keyed fingerprints and masked forms.
 
 ## 3. Install and set up
@@ -37,6 +38,8 @@ Run its Hub migrations once, after Core's:
 $operations->migrateHubModule('auth', \SiloKit\Auth\AuthModule::hubMigrations());
 ```
 
+Its database role needs SELECT, INSERT and UPDATE on its Hub tables, and DELETE on `auth_recovery_emails` (removing a recovery email deletes it, D54).
+
 Configure it under `modules.auth` in `silokit.yaml`. The master secret comes from the vault (`vault://auth`, `secrets.master`, at least 32 bytes); every key is derived from it.
 
 ```yaml
@@ -48,7 +51,7 @@ modules:
     policy: { new_device_mode: notify }   # code_length, code_ttl_seconds, max_attempts, … (contract bounds)
     limits: { per_target_hour: 5 }
     assertion_principals: { whatsapp: spn_… }   # channels allowed to assert a phone they have seen
-    texts: { code: "Your code is {code}. It expires in {minutes} minutes." }
+    texts: { code: "Your code is {code}. It expires in {minutes} minutes." }   # also new_device, recovered, email_changed, email_removed
 ```
 
 Policy decides every call. The resources and actions are listed in `PhoneAuthentication` (module-core-contracts). The application's integration service principal signs people in, and Policy roles decide who may attest or approve a recovery.

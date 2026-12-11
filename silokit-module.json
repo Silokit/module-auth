@@ -14,7 +14,7 @@
         {
             "id": "auth.phone",
             "extension_contract": "SiloKit\\Contracts\\Authentication\\PhoneAuthentication",
-            "extension_contract_version": "0.1.0"
+            "extension_contract_version": "0.2.0"
         }
     ],
     "permissions": {
@@ -33,6 +33,7 @@
             "READ",
             "RECORD_RECOVERY_PROOF",
             "REFRESH_SESSION",
+            "REMOVE_RECOVERY_EMAIL",
             "REVOKE_SESSION",
             "SET_RECOVERY_EMAIL",
             "START_RECOVERY",
@@ -55,7 +56,9 @@
             "RecoveryRequested",
             "RecoveryApproved",
             "RecoveryRejected",
-            "RecoveryCompleted"
+            "RecoveryCompleted",
+            "RecoveryEmailChanged",
+            "RecoveryEmailRemoved"
         ],
         "subscribes": []
     },

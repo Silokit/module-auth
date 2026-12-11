@@ -363,6 +363,67 @@ final class PhoneAuthPgTest extends PgTestCase
         self::assertSame('rejected', $this->auth->recordRecoveryProof($this->app, $refused['recovery_id'], false, 'last_order')['status']);
     }
 
+    /** D54: the email is read back masked; replacing or removing it takes a code to the phone and tells the old email. */
+    public function testARecoveryEmailIsReadBackAndChangedOnlyWithACodeToThePhone(): void
+    {
+        $phone = self::phone();
+        $session = $this->signIn($phone)['session'];
+        $sid = $session['session_id'];
+        $person = Id::of(IdType::Person, $session['person_id']);
+        self::refused(ErrorCode::ResourceNotFound, fn () => $this->auth->recoveryEmail($this->app, $person));
+
+        $first = 'first' . random_int(1000, 9999) . '@example.com';
+        $set = ['action' => 'auth.recovery_email.set', 'session_id' => $sid];
+        $this->auth->setRecoveryEmail($this->app, $this->grant('recovery', $set, ['email' => $first], $first, 'email')['grant'], $sid);
+        $read = $this->auth->recoveryEmail($this->app, $person);
+        self::assertContract($read, 'authentication/recovery-email');
+        self::assertStringNotContainsString($first, json_encode($read), 'masked');
+        self::assertStringStartsWith('f***@', $read['masked_email']);
+        self::refused(ErrorCode::PolicyDenied, fn () => $this->auth->recoveryEmail(Contexts::persona(['buyer']), $person), 'Policy decides who reads it');
+
+        // A signed-in browser alone cannot replace it: the new email's code is not enough once one is set.
+        $second = 'second' . random_int(1000, 9999) . '@example.com';
+        self::refused(ErrorCode::Unauthenticated, fn () => $this->auth->setRecoveryEmail($this->app,
+            $this->grant('recovery', $set, ['email' => $second], $second, 'email')['grant'], $sid));
+        $remove = ['action' => 'auth.recovery_email.remove', 'session_id' => $sid];
+        $removal = $this->grant('step_up', $remove, ['session_id' => $sid], $phone)['grant'];
+        self::refused(ErrorCode::Unauthenticated, fn () => $this->auth->setRecoveryEmail($this->app,
+            $this->grant('recovery', $set, ['email' => $second], $second, 'email')['grant'], $sid, $removal), 'a step-up for removal does not replace');
+        self::assertSame($read['email_fingerprint'], $this->auth->recoveryEmail($this->app, $person)['email_fingerprint'], 'unchanged');
+
+        $replaced = $this->auth->setRecoveryEmail($this->app, $this->grant('recovery', $set, ['email' => $second], $second, 'email')['grant'], $sid,
+            $this->grant('step_up', $set, ['session_id' => $sid], $phone)['grant']);
+        self::assertStringStartsWith('s***@', $replaced['masked_email']);
+        self::assertSame($replaced['email_fingerprint'], $this->auth->recoveryEmail($this->app, $person)['email_fingerprint']);
+        $told = $this->messages->notices($first);
+        self::assertCount(1, $told, 'the old email is told');
+        self::assertStringContainsString($replaced['masked_email'], json_encode($told[0]['content'], JSON_UNESCAPED_UNICODE));
+
+        // Removing: a code to the phone first, whatever the session holds.
+        self::refused(ErrorCode::Unauthenticated, fn () => $this->auth->removeRecoveryEmail($this->app,
+            $this->grant('step_up', $set, ['session_id' => $sid], $phone)['grant'], $sid), 'a step-up for replacing does not remove');
+        $gone = $this->auth->removeRecoveryEmail($this->app, $removal, $sid); // refused for replacing above, so not spent: it is for removal
+        self::refused(ErrorCode::Unauthenticated, fn () => $this->auth->removeRecoveryEmail($this->app, $removal, $sid), 'a grant works once');
+        self::assertContract($gone, 'authentication/recovery-email-removed');
+        self::refused(ErrorCode::ResourceNotFound, fn () => $this->auth->recoveryEmail($this->app, $person));
+        self::assertCount(1, $this->messages->notices($second), 'the removed email is told');
+        self::assertSame(0, (int) self::$hub->query("SELECT count(*) FROM auth_recovery_emails WHERE person_id = '{$person->value}'")->fetchColumn(), 'deleted');
+        self::refused(ErrorCode::ResourceNotFound, fn () => $this->auth->removeRecoveryEmail($this->app,
+            $this->grant('step_up', $remove, ['session_id' => $sid], $phone)['grant'], $sid), 'nothing left to remove');
+        self::refused(ErrorCode::Unauthenticated, fn () => $this->auth->removeRecoveryEmail($this->app, 'grt_' . str_repeat('A', 43), $sid),
+            'without a valid code nothing is said about the email');
+
+        // Events and audit carry fingerprints, never an email.
+        $events = self::$hub->query("SELECT event::text FROM silokit_hub_outbox WHERE event->>'event_type' IN ('RecoveryEmailChanged', 'RecoveryEmailRemoved')
+            AND event->'data'->>'person_id' = '{$person->value}'")->fetchAll(\PDO::FETCH_COLUMN);
+        self::assertCount(2, $events);
+        $audit = implode("\n", self::$hub->query("SELECT record::text FROM silokit_hub_audit_records WHERE record -> 'resource' ->> 'id' = '{$person->value}'")->fetchAll(\PDO::FETCH_COLUMN));
+        foreach ([$first, $second] as $email) {
+            self::assertStringNotContainsString($email, implode("\n", $events) . $audit);
+        }
+        self::assertStringContainsString('REMOVE_RECOVERY_EMAIL', $audit);
+    }
+
     public function testARecoveryPastItsDeadlineExpires(): void
     {
         $personId = $this->signIn(self::phone())['session']['person_id'];

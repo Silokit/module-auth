@@ -347,32 +347,104 @@ final class PhoneAuth implements PhoneAuthentication
 
     // ---- recovery ----
 
-    public function setRecoveryEmail(SiloContext $caller, #[\SensitiveParameter] string $grant, string $sessionId): array
+    public function setRecoveryEmail(SiloContext $caller, #[\SensitiveParameter] string $grant, string $sessionId,
+        #[\SensitiveParameter] ?string $stepUpGrant = null): array
     {
         $this->authorize($caller, 'SET_RECOVERY_EMAIL', 'auth_recovery_email', null);
+        $binding = ['action' => 'auth.recovery_email.set', 'session_id' => $sessionId];
 
-        return $this->run($caller, function (WorkTransaction $tx) use ($caller, $grant, $sessionId): array {
+        return $this->run($caller, function (WorkTransaction $tx) use ($caller, $grant, $sessionId, $stepUpGrant, $binding): array {
             $pdo = $tx->connection();
-            $c = $this->consumeIn($pdo, $grant, 'recovery', ['action' => 'auth.recovery_email.set', 'session_id' => $sessionId]);
+            $c = $this->consumeIn($pdo, $grant, 'recovery', $binding);
             $session = $this->session($pdo, $sessionId);
             if ($c['target_kind'] !== 'email' || $session['status'] !== 'active') {
                 throw new SiloKitException(ErrorCode::Unauthenticated, 'This grant does not set a recovery email for this session.');
             }
+            $personId = $session['person_id'];
+            $old = $this->row($pdo, 'SELECT email_fingerprint, email_sealed FROM auth_recovery_emails WHERE person_id = :p FOR UPDATE', ['p' => $personId]);
+            // D54: replacing an email also takes a code to the phone (rule authentication.recovery-email-change).
+            $change = Rules::recoveryEmailChange('set', $old !== null, $old === null ? null : $this->stepUp($pdo, $stepUpGrant, $binding));
             $email = $this->keys->open($c['target_sealed'], $c['challenge_id']);
             $holder = $this->row($pdo, 'SELECT person_id FROM auth_recovery_emails WHERE email_fingerprint = :f', ['f' => $c['target_fingerprint']]);
-            if ($holder !== null && $holder['person_id'] !== $session['person_id']) {
+            if ($holder !== null && $holder['person_id'] !== $personId) {
                 throw ContractViolation::validation('This email is another person\'s recovery email.');
             }
             $now = $this->now()->toString();
+            $masked = Recipient::of('email', $email)->masked();
             $pdo->prepare('INSERT INTO auth_recovery_emails (person_id, email_fingerprint, email_sealed, masked_email, verified_at) VALUES (:p, :f, :s, :m, :v)
                 ON CONFLICT (person_id) DO UPDATE SET email_fingerprint = EXCLUDED.email_fingerprint, email_sealed = EXCLUDED.email_sealed,
                     masked_email = EXCLUDED.masked_email, verified_at = EXCLUDED.verified_at')
-                ->execute(['p' => $session['person_id'], 'f' => $c['target_fingerprint'], 's' => self::bytea($this->keys->seal($email, 'email:' . $session['person_id'])),
-                    'm' => Recipient::of('email', $email)->masked(), 'v' => $now]);
-            $tx->audit()->record($caller, 'SET_RECOVERY_EMAIL', 'auth_recovery_email', $session['person_id'], AuditResult::Success);
+                ->execute(['p' => $personId, 'f' => $c['target_fingerprint'], 's' => self::bytea($this->keys->seal($email, 'email:' . $personId)),
+                    'm' => $masked, 'v' => $now]);
+            $tx->audit()->record($caller, 'SET_RECOVERY_EMAIL', 'auth_recovery_email', $personId, AuditResult::Success, $old === null ? null : 'replaced');
+            $out = ['masked_email' => $masked, 'email_fingerprint' => $c['target_fingerprint'], 'verified_at' => $now];
+            if ($change['notice_to_old']) {
+                $this->publish($tx, $caller, 'RecoveryEmailChanged', 'person', $personId,
+                    ['person_id' => $personId, 'old_email_fingerprint' => $old['email_fingerprint'], 'email_fingerprint' => $c['target_fingerprint']]);
+                $out['__notices'] = [['email', $this->keys->open($old['email_sealed'], 'email:' . $personId),
+                    strtr($this->config->texts['email_changed'], ['{email}' => $masked])]];
+            }
 
-            return ['masked_email' => Recipient::of('email', $email)->masked(), 'email_fingerprint' => $c['target_fingerprint'], 'verified_at' => $now];
+            return $out;
         });
+    }
+
+    public function recoveryEmail(SiloContext $caller, Id $personId): array
+    {
+        $this->authorize($caller, 'READ', 'auth_recovery_email', null, ['person_id' => $personId->value]);
+
+        return $this->run($caller, function (WorkTransaction $tx) use ($personId): array {
+            $r = $this->row($tx->connection(), 'SELECT email_fingerprint, masked_email, verified_at FROM auth_recovery_emails WHERE person_id = :p',
+                ['p' => $personId->value]) ?? throw new SiloKitException(ErrorCode::ResourceNotFound, 'No recovery email is set.');
+
+            return ['masked_email' => $r['masked_email'], 'email_fingerprint' => $r['email_fingerprint'], 'verified_at' => self::ts($r['verified_at'])];
+        });
+    }
+
+    public function removeRecoveryEmail(SiloContext $caller, #[\SensitiveParameter] string $grant, string $sessionId): array
+    {
+        $this->authorize($caller, 'REMOVE_RECOVERY_EMAIL', 'auth_recovery_email', null);
+        $binding = ['action' => 'auth.recovery_email.remove', 'session_id' => $sessionId];
+
+        return $this->run($caller, function (WorkTransaction $tx) use ($caller, $grant, $sessionId, $binding): array {
+            $pdo = $tx->connection();
+            $stepUp = $this->stepUp($pdo, $grant, $binding); // judged first: no grant, no answer about the email
+            $session = $this->session($pdo, $sessionId);
+            if ($session['status'] !== 'active') {
+                throw new SiloKitException(ErrorCode::Unauthenticated, 'This session cannot change the recovery email.');
+            }
+            $personId = $session['person_id'];
+            $old = $this->row($pdo, 'SELECT email_fingerprint, email_sealed FROM auth_recovery_emails WHERE person_id = :p FOR UPDATE', ['p' => $personId]);
+            Rules::recoveryEmailChange('remove', $old !== null, $stepUp);
+            $pdo->prepare('DELETE FROM auth_recovery_emails WHERE person_id = :p')->execute(['p' => $personId]);
+            $tx->audit()->record($caller, 'REMOVE_RECOVERY_EMAIL', 'auth_recovery_email', $personId, AuditResult::Success);
+            $this->publish($tx, $caller, 'RecoveryEmailRemoved', 'person', $personId, ['person_id' => $personId, 'email_fingerprint' => $old['email_fingerprint']]);
+
+            return ['removed_at' => $this->now()->toString(),
+                '__notices' => [['email', $this->keys->open($old['email_sealed'], 'email:' . $personId), $this->config->texts['email_removed']]]];
+        });
+    }
+
+    /**
+     * Whether a `step_up` grant (a code to the session's phone) is valid for this binding, consuming it; null
+     * when none came. Rules::recoveryEmailChange() decides what follows.
+     *
+     * @param array<string, string> $binding
+     */
+    private function stepUp(\PDO $pdo, #[\SensitiveParameter] ?string $grant, array $binding): ?bool
+    {
+        if ($grant === null) {
+            return null;
+        }
+        try {
+            return $this->consumeIn($pdo, $grant, 'step_up', $binding)['target_kind'] === 'session_id';
+        } catch (SiloKitException $e) {
+            if ($e->errorCode !== ErrorCode::Unauthenticated) {
+                throw $e;
+            }
+
+            return false;
+        }
     }
 
     public function startRecovery(SiloContext $caller, #[\SensitiveParameter] array $request, IdempotencyKey $key): array

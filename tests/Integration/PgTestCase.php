@@ -61,6 +61,7 @@ abstract class PgTestCase extends TestCase
         $admin->exec('GRANT USAGE ON SCHEMA public TO ' . self::$role);
         $admin->exec('GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO ' . self::$role);
         $admin->exec('GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ' . self::$role);
+        $admin->exec('GRANT DELETE ON auth_recovery_emails TO ' . self::$role); // removal deletes it (D54)
         self::$hub = self::connect(self::withDb($dsn, self::$db), self::$role, self::$password);
     }
 

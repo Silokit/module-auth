@@ -16,7 +16,8 @@ use SiloKit\Contracts\Error\ContractViolation;
  *             audience left out of a channel cannot sign in there (Rankini: admin on web only);
  *   assertion_principals: {channel: service principal id} — who may assert a phone on that channel (A7);
  *   access_kid: the key id in access tokens;
- *   texts: code, new_device, recovered: message text with {code}, {minutes}, {channel} (English defaults; an
+ *   texts: code, new_device, recovered, email_changed, email_removed: message text with {code}, {minutes},
+ *          {channel}, {email} (the masked new email) (English defaults; an
  *          application that renders its own languages sets them).
  * Settings per Silo or place (module-configuration) are not read yet: one policy for the deployment.
  */
@@ -34,6 +35,8 @@ final readonly class AuthConfig
         'code' => 'Your code is {code}. It expires in {minutes} minutes. Never share it with anyone.',
         'new_device' => 'New sign-in to your account on {channel}. Was this you? If not, answer NO in your app now.',
         'recovered' => 'Your account was moved to a new phone number. If this was not you, contact support at once.',
+        'email_changed' => 'Your recovery email was changed to {email}. If this was not you, contact support at once.',
+        'email_removed' => 'This email is no longer your account\'s recovery email. If this was not you, contact support at once.',
     ];
 
     /**
@@ -95,7 +98,7 @@ final readonly class AuthConfig
         $texts = array_replace(self::DEFAULT_TEXTS, self::map($config, 'texts'));
         if (array_keys($texts) !== array_keys(self::DEFAULT_TEXTS) || array_filter($texts, static fn ($t): bool => !\is_string($t) || $t === '' || \strlen($t) > 300) !== []
             || !str_contains($texts['code'], '{code}')) {
-            throw ContractViolation::validation('auth.texts are code (with {code}), new_device and recovered, each 1–300 characters.');
+            throw ContractViolation::validation('auth.texts are code (with {code}), new_device, recovered, email_changed and email_removed, each 1–300 characters.');
         }
 
         return new self($policy, $limits, $sessions, $assertions, $kid, $texts);
