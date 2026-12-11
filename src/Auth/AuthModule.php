@@ -1,0 +1,66 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SiloKit\Auth;
+
+use SiloKit\Contracts\Authentication\PhoneAuthentication;
+use SiloKit\Contracts\Communications\Messages;
+use SiloKit\Contracts\Error\ContractViolation;
+use SiloKit\Contracts\Module\Extension;
+use SiloKit\Contracts\Module\HubServices;
+use SiloKit\Contracts\Module\Provider;
+use SiloKit\Contracts\Module\Services;
+
+/**
+ * Phone sign-in as an application gets it (D52): `$kit->extension('auth')->phone`, booted by Core after
+ * the security and communications modules. Its records live in the Hub (A4), so it needs Core's Hub
+ * services; its codes and notices leave through module-communications (A6).
+ *
+ * Configuration: the `auth` section (see AuthConfig), and at runtime, from the environment or a vault
+ * (vault://auth), never silokit.yaml: secrets.master, at least 32 bytes, from which every key is derived.
+ * Hub migrations: database/migrations/hub, run with Operations::migrateHubModule('auth', …).
+ */
+final class AuthModule implements Provider, Extension
+{
+    private function __construct(public readonly PhoneAuthentication $phone)
+    {
+    }
+
+    public static function name(): string
+    {
+        return 'auth';
+    }
+
+    public static function after(): array
+    {
+        return ['security', 'communications'];
+    }
+
+    public static function boot(Services $services): Extension
+    {
+        if (!$services instanceof HubServices) {
+            throw ContractViolation::validation('auth keeps its records in the Hub and needs a Core that offers Hub services.');
+        }
+        $communications = $services->extension('communications');
+        $messages = $communications !== null && property_exists($communications, 'messages') ? $communications->messages : null;
+        if (!$messages instanceof Messages) {
+            throw ContractViolation::validation('auth sends its codes through the communications module: install it.');
+        }
+        $config = $services->config();
+        $master = $config['secrets']['master'] ?? null;
+        if (!\is_string($master) || \strlen($master) < 32) {
+            throw ContractViolation::validation('auth needs secrets.master (at least 32 bytes, from a vault).');
+        }
+        unset($config['secrets']);
+
+        return new self(new PhoneAuth($services->hubWork(), $services->ownSessionAuthorization(), $messages, $services->persons(),
+            $services->signals(), $services->clock(), new Keys($master), AuthConfig::from($config)));
+    }
+
+    /** The module's Hub migrations, for Operations::migrateHubModule('auth', …). */
+    public static function hubMigrations(): string
+    {
+        return \dirname(__DIR__, 2) . '/database/migrations/hub';
+    }
+}

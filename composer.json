@@ -1,0 +1,64 @@
+{
+    "name": "silokit/module-auth",
+    "description": "SiloKit Auth (D52): phone sign-in, purpose-bound one-time codes and grants, sessions with refresh rotation, devices and \"was it you?\", phone-change recovery. Records in the Hub; codes leave through module-communications.",
+    "type": "library",
+    "license": "proprietary",
+    "keywords": [
+        "silokit",
+        "authentication",
+        "otp",
+        "sessions",
+        "recovery"
+    ],
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/Silokit/module-core-contracts"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/Silokit/module-core"
+        }
+    ],
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "require": {
+        "php": "^8.2",
+        "ext-pdo": "*",
+        "ext-sodium": "*",
+        "silokit/module-core-contracts": "^0.1@dev"
+    },
+    "require-dev": {
+        "opis/json-schema": "^2.3",
+        "phpunit/phpunit": "^11.5",
+        "silokit/module-core": "^0.1@dev",
+        "symfony/yaml": "^7.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "SiloKit\\Auth\\": "src/Auth/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "SiloKit\\Auth\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "conformance": "phpunit --testsuite conformance"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "0.1.x-dev"
+        },
+        "silokit": {
+            "module-type": "auth",
+            "contracts-version": "0.2.0",
+            "provider": "SiloKit\\Auth\\AuthModule"
+        }
+    }
+}

@@ -1,0 +1,64 @@
+{
+    "name": "auth",
+    "version": "0.1.0",
+    "class": "optional",
+    "contracts_version": "^0.2",
+    "core_constraint": "^0.1",
+    "dependencies": [
+        {
+            "name": "communications",
+            "constraint": "^0.1"
+        }
+    ],
+    "capabilities": [
+        {
+            "id": "auth.phone",
+            "extension_contract": "SiloKit\\Contracts\\Authentication\\PhoneAuthentication",
+            "extension_contract_version": "0.1.0"
+        }
+    ],
+    "permissions": {
+        "database": "via_core_repositories",
+        "network_hosts": [],
+        "secrets": [
+            "vault://auth"
+        ],
+        "actions": [
+            "ANSWER_NEW_DEVICE",
+            "APPROVE",
+            "COMPLETE_RECOVERY",
+            "CONSUME_GRANT",
+            "ISSUE_CHALLENGE",
+            "PROVE_RECOVERY_EMAIL",
+            "READ",
+            "RECORD_RECOVERY_PROOF",
+            "REFRESH_SESSION",
+            "REVOKE_SESSION",
+            "SET_RECOVERY_EMAIL",
+            "START_RECOVERY",
+            "START_SESSION",
+            "VERIFY_CHALLENGE"
+        ]
+    },
+    "events": {
+        "publishes": [
+            "PhoneVerified",
+            "PhoneBindingMoved",
+            "ChallengeIssued",
+            "ChallengeFailed",
+            "ChallengeLocked",
+            "SessionStarted",
+            "SessionRevoked",
+            "RefreshReuseDetected",
+            "NewDeviceSignIn",
+            "DeviceDisowned",
+            "RecoveryRequested",
+            "RecoveryApproved",
+            "RecoveryRejected",
+            "RecoveryCompleted"
+        ],
+        "subscribes": []
+    },
+    "owner": "silokit-auth",
+    "isolation": "in_process_trusted"
+}
