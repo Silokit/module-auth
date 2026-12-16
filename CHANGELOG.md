@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.0-dev)
 
+- `auth.assertion_principals.<channel>` takes one service principal id or a list (D52 A7, for D60). Service principals
+  belong to one Silo, so a deployment with a Silo per country names each country's integration principal; each
+  asserts only in its own Silo. Found building Rankini's WhatsApp handler (two countries).
+
 - **Recovery email read, replace, remove (D54).** Contracts pinned at `1a1a15e` (`authentication` 0.2.0).
   - `recoveryEmail()` reads it back masked (Policy READ on `auth_recovery_email`), `RESOURCE_NOT_FOUND` when none.
   - `setRecoveryEmail()` replacing an existing email needs a `step_up` grant bound to the same action and

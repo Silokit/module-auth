@@ -14,7 +14,9 @@ use SiloKit\Contracts\Error\ContractViolation;
  *   limits: contracts authentication/limits;
  *   sessions: [{audience, channel, seconds}] — the only audiences and channels a session may have, so an
  *             audience left out of a channel cannot sign in there (Rankini: admin on web only);
- *   assertion_principals: {channel: service principal id} — who may assert a phone on that channel (A7);
+ *   assertion_principals: {channel: service principal id, or a list of them} — who may assert a phone on that
+ *             channel (A7). Service principals belong to one Silo, so a deployment with several Silos names
+ *             one per Silo; each asserts only in its own;
  *   access_kid: the key id in access tokens;
  *   texts: code, new_device, recovered, email_changed, email_removed: message text with {code}, {minutes},
  *          {channel}, {email} (the masked new email) (English defaults; an
@@ -43,7 +45,7 @@ final readonly class AuthConfig
      * @param array<string, mixed> $policy
      * @param array<string, int> $limits
      * @param array<string, int> $sessions "<audience> <channel>" => seconds
-     * @param array<string, string> $assertionPrincipals channel => service principal id
+     * @param array<string, list<string>> $assertionPrincipals channel => the service principal ids that may assert on it
      * @param array<string, string> $texts
      */
     private function __construct(
@@ -85,11 +87,13 @@ final readonly class AuthConfig
             throw ContractViolation::validation('auth.sessions names at least one audience and channel.');
         }
         $assertions = [];
-        foreach (self::map($config, 'assertion_principals') as $channel => $id) {
-            if (!\is_string($channel) || preg_match(Rules::NAME, $channel) !== 1 || !\is_string($id) || preg_match('/^spn_[0-9A-HJKMNP-TV-Z]{26}$/D', $id) !== 1) {
-                throw ContractViolation::validation('auth.assertion_principals maps a channel to a service principal id.');
+        foreach (self::map($config, 'assertion_principals') as $channel => $ids) {
+            $ids = \is_array($ids) ? $ids : [$ids];
+            if (!\is_string($channel) || preg_match(Rules::NAME, $channel) !== 1 || $ids === [] || !array_is_list($ids)
+                || array_filter($ids, static fn (mixed $id): bool => !\is_string($id) || preg_match('/^spn_[0-9A-HJKMNP-TV-Z]{26}$/D', $id) !== 1) !== []) {
+                throw ContractViolation::validation('auth.assertion_principals maps a channel to a service principal id, or a list of them.');
             }
-            $assertions[$channel] = $id;
+            $assertions[$channel] = array_values(array_unique($ids));
         }
         $kid = $config['access_kid'] ?? 'k1';
         if (!\is_string($kid) || preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $kid) !== 1) {

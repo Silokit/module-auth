@@ -290,7 +290,8 @@ final class PhoneAuthPgTest extends PgTestCase
     public function testAChannelAssertionSignsInOnItsChannelOnly(): void
     {
         $wa = Id::generate(IdType::ServicePrincipal);
-        $this->boot(['assertion_principals' => ['whatsapp' => $wa->value]]);
+        $otherSilo = Id::generate(IdType::ServicePrincipal); // another Silo's integration principal: one per Silo
+        $this->boot(['assertion_principals' => ['whatsapp' => [$otherSilo->value, $wa->value]]]);
         $webhook = Contexts::service($wa);
         $this->resolver->contexts[$wa->value] = $webhook;
         $phone = self::phone();
@@ -302,6 +303,8 @@ final class PhoneAuthPgTest extends PgTestCase
         $s = $assert($webhook, 'whatsapp');
         self::assertSame(['whatsapp', 'channel_assertion'], [$s['session']['channel'], $s['session']['method']]);
         self::assertSame($s['session']['person_id'], $this->signIn($phone, 'whatsapp:' . $phone, 'whatsapp')['session']['person_id']);
+        $this->resolver->contexts[$otherSilo->value] = Contexts::service($otherSilo);
+        self::assertSame('channel_assertion', $assert(Contexts::service($otherSilo), 'whatsapp')['session']['method'], 'each listed principal asserts');
     }
 
     public function testAttestedRecoveryMovesThePhoneAndKeepsThePerson(): void

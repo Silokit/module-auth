@@ -22,6 +22,14 @@ final class ConfigAndKeysTest extends TestCase
         self::assertNull($c->sessionSeconds('admin', 'web'), 'an audience not configured on a channel cannot sign in there');
     }
 
+    public function testAssertionPrincipalsAreOneOrOnePerSilo(): void
+    {
+        $one = AuthConfig::from(['assertion_principals' => ['whatsapp' => 'spn_01M9HS5S7159NQBJE2K08S42YR']] + self::SESSIONS);
+        self::assertSame(['whatsapp' => ['spn_01M9HS5S7159NQBJE2K08S42YR']], $one->assertionPrincipals);
+        $two = AuthConfig::from(['assertion_principals' => ['whatsapp' => ['spn_01M9HS5S7159NQBJE2K08S42YR', 'spn_01M9HS5S71XWX9SFAHTXS85ETS']]] + self::SESSIONS);
+        self::assertSame(['spn_01M9HS5S7159NQBJE2K08S42YR', 'spn_01M9HS5S71XWX9SFAHTXS85ETS'], $two->assertionPrincipals['whatsapp']);
+    }
+
     public function testOutOfBoundsConfigurationIsRefused(): void
     {
         foreach ([
@@ -33,6 +41,8 @@ final class ConfigAndKeysTest extends TestCase
             ['sessions' => []],
             ['sessions' => [['audience' => 'client', 'channel' => 'web', 'seconds' => 60]]],
             ['assertion_principals' => ['whatsapp' => 'not-a-principal']],
+            ['assertion_principals' => ['whatsapp' => []]],
+            ['assertion_principals' => ['whatsapp' => ['spn_01M9HS5S7159NQBJE2K08S42YR', 'not-a-principal']]],
             ['texts' => ['code' => 'No placeholder.']],
         ] as $bad) {
             try {

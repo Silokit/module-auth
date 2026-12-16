@@ -213,8 +213,8 @@ final class PhoneAuth implements PhoneAuthentication
         $assertion = self::map($request['assertion']);
         self::only($assertion, ['channel', 'phone', 'asserted_at', 'provider_message_ref'], ['channel', 'phone', 'asserted_at', 'provider_message_ref']);
         [$channel, $audience, $device] = [self::str($assertion['channel']), self::str($request['audience']), self::str($request['device_id'])];
-        $principal = $this->config->assertionPrincipals[$channel] ?? null;
-        if ($principal === null || !$caller->principal->isService() || $caller->principal->servicePrincipalId->value !== $principal) {
+        $principals = $this->config->assertionPrincipals[$channel] ?? [];
+        if (!$caller->principal->isService() || !\in_array($caller->principal->servicePrincipalId->value, $principals, true)) {
             throw new SiloKitException(ErrorCode::PolicyDenied, 'Only the principal configured for this channel may assert a phone on it.');
         }
         $age = $this->now()->value->getTimestamp() - Timestamp::parse(self::str($assertion['asserted_at']))->value->getTimestamp();
