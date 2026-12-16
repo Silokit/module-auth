@@ -38,6 +38,7 @@ abstract class PgTestCase extends TestCase
     protected RolePolicy $policy;
     protected EchoResolver $resolver;
     protected PhoneAuth $auth;
+    protected PgPersonDirectory $persons;
 
     public static function setUpBeforeClass(): void
     {
@@ -90,8 +91,8 @@ abstract class PgTestCase extends TestCase
         $this->policy ??= new RolePolicy(['marshal' => ['START_RECOVERY', 'READ'], 'rank_admin' => ['APPROVE', 'READ']]);
         $this->resolver ??= new EchoResolver();
         $hub = static fn (): \PDO => self::$hub;
-        $this->auth = new PhoneAuth(new PgHubWork($hub, $this->clock), $this->policy, $this->messages,
-            new PgPersonDirectory($hub, $this->resolver, $this->policy, $this->clock), $this->signals, $this->clock,
+        $this->persons = new PgPersonDirectory($hub, $this->resolver, $this->policy, $this->clock);
+        $this->auth = new PhoneAuth(new PgHubWork($hub, $this->clock), $this->policy, $this->messages, $this->persons, $this->signals, $this->clock,
             new Keys(str_repeat('k', 32)), AuthConfig::from($config + [
                 'policy' => ['code_length' => 4, 'max_attempts' => 3],
                 'sessions' => [['audience' => 'client', 'channel' => 'whatsapp', 'seconds' => 2592000],

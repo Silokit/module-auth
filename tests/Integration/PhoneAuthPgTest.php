@@ -307,6 +307,36 @@ final class PhoneAuthPgTest extends PgTestCase
         self::assertSame('channel_assertion', $assert(Contexts::service($otherSilo), 'whatsapp')['session']['method'], 'each listed principal asserts');
     }
 
+    public function testAPersonsPhoneIsFoundForCommunicationsAndOnlyWhileBound(): void
+    {
+        $phone = self::phone();
+        $personId = Id::of(IdType::Person, $this->signIn($phone, channel: 'whatsapp')['session']['person_id']);
+
+        $found = $this->auth->phoneOf($this->app, $personId, 'whatsapp');
+        self::assertNotNull($found);
+        self::assertSame([$phone, 'whatsapp'], [$found->value(), $found->channel]);
+        self::assertSame('sms', $this->auth->phoneOf($this->app, $personId, 'sms')?->channel);
+        self::assertNull($this->auth->phoneOf($this->app, Id::generate(IdType::Person), 'whatsapp'), 'no such PERSON');
+        self::refused(ErrorCode::ValidationFailed, fn () => $this->auth->phoneOf($this->app, $personId, 'email'));
+        self::refused(ErrorCode::ValidationFailed, fn () => $this->auth->phoneOf($this->app, Id::generate(IdType::Persona), 'sms'));
+
+        self::assertFalse($this->auth->holdsPersona($this->app, $personId), 'signed in, but no PERSONA in this Silo yet');
+        self::$hub->exec("INSERT INTO silokit_silos (silo_id, kind, status, country, timezone, placement_ref) VALUES
+            ('SILO-RANKINI-ZA', 'tenant', 'active', 'ZA', 'Africa/Johannesburg', 'main') ON CONFLICT DO NOTHING");
+        $this->persons->createPersona(new \SiloKit\Contracts\Context\AuthenticatedRequest($this->app->principal, $this->app->requestId,
+            $this->app->correlationId, $this->app->security, $this->app->siloId->value), $personId, 'buyer', [], self::key());
+        self::assertTrue($this->auth->holdsPersona($this->app, $personId));
+        $elsewhere = Contexts::service(Id::generate(IdType::ServicePrincipal), 'SILO-RANKINI-ZW');
+        $this->resolver->contexts[$elsewhere->principal->id()->value] = $elsewhere;
+        self::assertFalse($this->auth->holdsPersona($elsewhere, $personId), 'a PERSONA in another Silo does not count');
+        $buyer = Contexts::persona(['buyer']);
+        $this->resolver->contexts[$buyer->principal->id()->value] = $buyer;
+        self::assertFalse($this->auth->holdsPersona($buyer, $personId), 'a caller that may not read PERSONAs is told no');
+
+        self::$hub->exec("UPDATE auth_phone_bindings SET status = 'retired' WHERE person_id = '{$personId->value}'");
+        self::assertNull($this->auth->phoneOf($this->app, $personId, 'whatsapp'), 'a retired binding reaches no one');
+    }
+
     public function testAttestedRecoveryMovesThePhoneAndKeepsThePerson(): void
     {
         $old = self::phone();

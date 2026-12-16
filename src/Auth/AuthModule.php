@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SiloKit\Auth;
 
+use SiloKit\Contracts\Authentication\PersonPhones;
 use SiloKit\Contracts\Authentication\PhoneAuthentication;
 use SiloKit\Contracts\Communications\Messages;
 use SiloKit\Contracts\Error\ContractViolation;
@@ -23,7 +24,8 @@ use SiloKit\Contracts\Module\Services;
  */
 final class AuthModule implements Provider, Extension
 {
-    private function __construct(public readonly PhoneAuthentication $phone)
+    /** @param PersonPhones $personPhones a PERSON's phone for module-communications only (D62), never for an application */
+    private function __construct(public readonly PhoneAuthentication $phone, public readonly PersonPhones $personPhones)
     {
     }
 
@@ -54,8 +56,10 @@ final class AuthModule implements Provider, Extension
         }
         unset($config['secrets']);
 
-        return new self(new PhoneAuth($services->hubWork(), $services->ownSessionAuthorization(), $messages, $services->persons(),
-            $services->signals(), $services->clock(), new Keys($master), AuthConfig::from($config)));
+        $auth = new PhoneAuth($services->hubWork(), $services->ownSessionAuthorization(), $messages, $services->persons(),
+            $services->signals(), $services->clock(), new Keys($master), AuthConfig::from($config));
+
+        return new self($auth, $auth);
     }
 
     /** The module's Hub migrations, for Operations::migrateHubModule('auth', …). */

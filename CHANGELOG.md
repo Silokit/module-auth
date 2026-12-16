@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **A PERSON's phone for module-communications (D62).** `PhoneAuth` implements `Authentication\PersonPhones`:
+  `phoneOf` opens the active binding's phone for `sms` or `whatsapp` (null when none), `holdsPersona` asks Core's
+  PERSON directory as the caller (false where its Policy may not read PERSONAs). `AuthModule::$personPhones`;
+  capability `auth.person_phones`. Contracts pinned at `add8ae8`. PostgreSQL test included (28/28).
 - `auth.assertion_principals.<channel>` takes one service principal id or a list (D52 A7, for D60). Service principals
   belong to one Silo, so a deployment with a Silo per country names each country's integration principal; each
   asserts only in its own Silo. Found building Rankini's WhatsApp handler (two countries).

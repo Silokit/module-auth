@@ -15,6 +15,11 @@
             "id": "auth.phone",
             "extension_contract": "SiloKit\\Contracts\\Authentication\\PhoneAuthentication",
             "extension_contract_version": "0.2.0"
+        },
+        {
+            "id": "auth.person_phones",
+            "extension_contract": "SiloKit\\Contracts\\Authentication\\PersonPhones",
+            "extension_contract_version": "0.1.0"
         }
     ],
     "permissions": {

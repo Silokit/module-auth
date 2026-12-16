@@ -6,6 +6,7 @@ namespace SiloKit\Auth;
 
 use SiloKit\Contracts\Audit\AuditResult;
 use SiloKit\Contracts\Authentication\AuthenticationRules as Rules;
+use SiloKit\Contracts\Authentication\PersonPhones;
 use SiloKit\Contracts\Authentication\PhoneAuthentication;
 use SiloKit\Contracts\Communications\Messages;
 use SiloKit\Contracts\Communications\Recipient;
@@ -41,7 +42,7 @@ use SiloKit\Contracts\Time\Timestamp;
  * whose code could not be queued does not exist. Nothing here logs, audits, publishes or throws a code,
  * grant, token, phone or email.
  */
-final class PhoneAuth implements PhoneAuthentication
+final class PhoneAuth implements PhoneAuthentication, PersonPhones
 {
     private const PRODUCER = 'module-auth';
     private const TARGETS = ['phone', 'email', 'session_id', 'person_id', 'recovery_id'];
@@ -602,6 +603,49 @@ final class PhoneAuth implements PhoneAuthentication
 
             return $this->recoveryDoc($this->recoveryRow($pdo, $recoveryId)) + ['__notices' => $notices];
         });
+    }
+
+    // ---- a PERSON's phone, for module-communications (D62) ----
+
+    /**
+     * Rule communications.person: the active binding's phone, opened only to hand to module-communications, which
+     * authorized SEND first. Never audited, published or returned to an application.
+     */
+    public function phoneOf(SiloContext $context, Id $personId, string $channel): ?Recipient
+    {
+        if ($personId->type !== IdType::Person || ($channel !== 'sms' && $channel !== 'whatsapp')) {
+            throw ContractViolation::validation('A PERSON id, and channel sms or whatsapp.');
+        }
+
+        return $this->hub->run($context, function (WorkTransaction $tx) use ($personId, $channel): ?Recipient {
+            $b = $this->activeBinding($tx->connection(), $personId->value);
+
+            return $b === null ? null : Recipient::of($channel, $this->keys->open($b['phone_sealed'], $b['subject'] . ':' . $b['phone_fingerprint']));
+        });
+    }
+
+    /** Asked through Core's PERSON directory as the context's principal: a Policy that may not read PERSONAs here answers false. */
+    public function holdsPersona(SiloContext $context, Id $personId): bool
+    {
+        if ($personId->type !== IdType::Person) {
+            throw ContractViolation::validation('A PERSON id is required.');
+        }
+        try {
+            $personas = $this->persons->personas(new AuthenticatedRequest($context->principal, $context->requestId, $context->correlationId,
+                $context->security, $context->siloId->value), $personId);
+        } catch (SiloKitException $e) {
+            if ($e->errorCode === ErrorCode::PolicyDenied) {
+                return false;
+            }
+            throw $e;
+        }
+        foreach ($personas as $p) {
+            if (($p['status'] ?? null) !== 'erased' && ($p['silo_id'] ?? null) === $context->siloId->value) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ---- internals ----
