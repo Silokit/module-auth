@@ -64,6 +64,9 @@ abstract class PgTestCase extends TestCase
         $admin->exec('GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ' . self::$role);
         $admin->exec('GRANT DELETE ON auth_recovery_emails TO ' . self::$role); // removal deletes it (D54)
         $admin->exec('GRANT DELETE ON auth_phone_matches TO ' . self::$role); // limit rows older than two days (D66)
+        // PERSON erasure (D68) deletes the PERSON's rows.
+        $admin->exec('GRANT DELETE ON auth_passkey_grants, auth_passkey_challenges, auth_passkey_sessions, auth_refresh_tokens, auth_sessions, auth_passkeys,
+            auth_passkey_handles, auth_passkey_enrollments, auth_devices, auth_recoveries, auth_phone_bindings TO ' . self::$role);
         self::$hub = self::connect(self::withDb($dsn, self::$db), self::$role, self::$password);
     }
 

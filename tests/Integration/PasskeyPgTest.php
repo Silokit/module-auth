@@ -162,6 +162,47 @@ final class PasskeyPgTest extends PgTestCase
             'audience' => 'admin', 'channel' => 'web', 'device_id' => $device]));
     }
 
+    /** D68, rule authentication.erasure: everything module-auth keeps about a PERSON goes; others are untouched. */
+    public function testErasingAPersonDeletesTheirPhonesSessionsDevicesAndPasskeys(): void
+    {
+        $phone = self::phone();
+        $device = 'device-' . bin2hex(random_bytes(6));
+        $session = $this->clientSession($phone, $device);
+        $person = $session['person_id'];
+        $key = new SoftAuthenticator(self::ORIGIN);
+        $enrollment = $this->auth->issueEnrollment($this->app, Id::of(IdType::Person, $person), 'new Admin');
+        $this->register($key, $session['session_id'], ['enrollment' => $enrollment['enrollment']]);
+        $g = $this->codeGrant($phone, self::ADMIN);
+        $p = $this->assert($key, ['purpose' => 'sign_in', 'binding' => self::ADMIN, 'grant' => $g['grant']]);
+        $this->auth->startSession($this->app, ['grant' => $g['grant'], 'passkey_grant' => $p['grant'], 'audience' => 'admin', 'channel' => 'web', 'device_id' => $device]);
+        $this->auth->issueEnrollment($this->app, Id::of(IdType::Person, $person), 'a spare');
+        $other = $this->clientSession(self::phone(), 'device-' . bin2hex(random_bytes(6)))['person_id'];
+        $rows = static function (string $who): array {
+            $out = [];
+            foreach (['auth_phone_bindings', 'auth_sessions', 'auth_devices', 'auth_passkeys', 'auth_passkey_handles', 'auth_passkey_grants',
+                'auth_passkey_challenges', 'auth_passkey_enrollments'] as $t) {
+                $out[$t] = (int) self::$hub->query("SELECT count(*) FROM {$t} WHERE person_id = '{$who}'")->fetchColumn();
+            }
+
+            return $out;
+        };
+        self::assertSame([], array_keys(array_filter($rows($person), static fn (int $n): bool => $n === 0)), 'every kind is there to erase');
+
+        $eraser = (new \ReflectionClass(\SiloKit\Auth\AuthModule::class))->newInstanceWithoutConstructor()->personErasers()[0];
+        $subject = new \SiloKit\Contracts\Identity\ErasureSubject(Id::of(IdType::Person, $person), Id::generate(IdType::Tombstone), 'hub', null, [], 'za-popia-2026');
+        $work = new \SiloKit\Core\Postgres\PgHubWork(static fn (): \PDO => self::$hub, $this->clock);
+        $report = $work->run($this->app, static fn ($tx) => $eraser->erase($tx, $subject))->toContract($subject);
+        self::assertContract($report, 'identity/erasure-report');
+        $erased = array_column($report['records'], 'erased', 'kind');
+        self::assertSame([1, 2, 1, 1, 1], [$erased['phone_binding'], $erased['session'], $erased['passkey'], $erased['passkey_handle'], $erased['device']]);
+        self::assertSame(0, array_sum($rows($person)), 'nothing of theirs is left');
+        self::assertSame(0, (int) self::$hub->query("SELECT count(*) FROM auth_passkey_sessions s LEFT JOIN auth_sessions x ON x.session_id = s.session_id WHERE x.session_id IS NULL")->fetchColumn());
+        self::assertNotSame(0, array_sum($rows($other)), 'someone else keeps theirs');
+
+        $again = $work->run($this->app, static fn ($tx) => $eraser->erase($tx, $subject))->toContract($subject);
+        self::assertSame(0, array_sum(array_column($again['records'], 'erased')), 'safe to run again');
+    }
+
     public function testTheFirstPasskeyNeedsAnEnrollmentAndLaterOnesNeedAPasskey(): void
     {
         $phone = self::phone();

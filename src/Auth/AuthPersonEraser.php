@@ -1,0 +1,59 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SiloKit\Auth;
+
+use SiloKit\Contracts\Database\WorkTransaction;
+use SiloKit\Contracts\Identity\ErasureReport;
+use SiloKit\Contracts\Identity\ErasureSubject;
+use SiloKit\Contracts\Identity\PersonEraser;
+
+/**
+ * Rule authentication.erasure (D68): with the PERSON go their phone bindings (all, retired ones too, with their
+ * sealed phones), recovery email, open recoveries, devices, sessions with their refresh tokens, passkeys with their
+ * user handle, passkey ceremonies, grants and enrollments, and the phone-match rows they asked. Challenges and code
+ * grants carry no PERSON and go when they expire. Deletes children before parents; safe to run again.
+ */
+final class AuthPersonEraser implements PersonEraser
+{
+    /** [kind, SQL]: in foreign-key order. :p is the person id. */
+    private const STEPS = [
+        ['passkey_grant', 'DELETE FROM auth_passkey_grants WHERE person_id = :p'],
+        ['passkey_challenge', 'DELETE FROM auth_passkey_challenges WHERE person_id = :p'],
+        ['passkey_session', 'DELETE FROM auth_passkey_sessions WHERE session_id IN (SELECT session_id FROM auth_sessions WHERE person_id = :p)
+            OR passkey_id IN (SELECT passkey_id FROM auth_passkeys WHERE person_id = :p)'],
+        ['refresh_token', 'DELETE FROM auth_refresh_tokens WHERE session_id IN (SELECT session_id FROM auth_sessions WHERE person_id = :p)'],
+        ['session', 'DELETE FROM auth_sessions WHERE person_id = :p'],
+        ['passkey', 'DELETE FROM auth_passkeys WHERE person_id = :p'],
+        ['passkey_handle', 'DELETE FROM auth_passkey_handles WHERE person_id = :p'],
+        ['passkey_enrollment', 'DELETE FROM auth_passkey_enrollments WHERE person_id = :p'],
+        ['device', 'DELETE FROM auth_devices WHERE person_id = :p'],
+        ['recovery_email', 'DELETE FROM auth_recovery_emails WHERE person_id = :p'],
+        ['recovery', 'DELETE FROM auth_recoveries WHERE person_id = :p'],
+        ['phone_binding', 'DELETE FROM auth_phone_bindings WHERE person_id = :p'],
+        ['phone_match', 'DELETE FROM auth_phone_matches WHERE asker_person_id = :p'],
+    ];
+
+    public function name(): string
+    {
+        return 'module:auth';
+    }
+
+    public function scope(): string
+    {
+        return self::HUB;
+    }
+
+    public function erase(WorkTransaction $tx, ErasureSubject $subject): ErasureReport
+    {
+        $report = new ErasureReport($this->name());
+        foreach (self::STEPS as [$kind, $sql]) {
+            $q = $tx->connection()->prepare($sql);
+            $q->execute(['p' => $subject->personId->value]);
+            $report->erased($kind, $q->rowCount());
+        }
+
+        return $report;
+    }
+}

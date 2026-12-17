@@ -9,6 +9,7 @@ use SiloKit\Contracts\Authentication\PersonPhones;
 use SiloKit\Contracts\Authentication\PhoneAuthentication;
 use SiloKit\Contracts\Communications\Messages;
 use SiloKit\Contracts\Error\ContractViolation;
+use SiloKit\Contracts\Identity\ProvidesPersonErasers;
 use SiloKit\Contracts\Module\Extension;
 use SiloKit\Contracts\Module\HubServices;
 use SiloKit\Contracts\Module\Provider;
@@ -23,7 +24,7 @@ use SiloKit\Contracts\Module\Services;
  * (vault://auth), never silokit.yaml: secrets.master, at least 32 bytes, from which every key is derived.
  * Hub migrations: database/migrations/hub, run with Operations::migrateHubModule('auth', …).
  */
-final class AuthModule implements Provider, Extension
+final class AuthModule implements Provider, Extension, ProvidesPersonErasers
 {
     /** @param PersonPhones $personPhones a PERSON's phone for module-communications only (D62), never for an application */
     private function __construct(public readonly PhoneAuthentication $phone, public readonly PersonPhones $personPhones, public readonly Passkeys $passkeys)
@@ -61,6 +62,12 @@ final class AuthModule implements Provider, Extension
             $services->signals(), $services->clock(), new Keys($master), AuthConfig::from($config, $services->environment() !== 'production'));
 
         return new self($auth, $auth, $auth);
+    }
+
+    /** D68: phones, emails, sessions, devices and passkeys go with the PERSON (rule authentication.erasure). */
+    public function personErasers(): array
+    {
+        return [new AuthPersonEraser()];
     }
 
     /** The module's Hub migrations, for Operations::migrateHubModule('auth', …). */

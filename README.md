@@ -40,7 +40,7 @@ Run its Hub migrations once, after Core's:
 $operations->migrateHubModule('auth', \SiloKit\Auth\AuthModule::hubMigrations());
 ```
 
-Its database role needs SELECT, INSERT and UPDATE on its Hub tables (including the `auth_passkey_*` ones), DELETE on `auth_recovery_emails` (removing a recovery email deletes it, D54), and DELETE on `auth_phone_matches` (match counts older than two days, D66).
+Its database role needs SELECT, INSERT and UPDATE on its Hub tables (including the `auth_passkey_*` ones), DELETE on `auth_recovery_emails` (removing a recovery email deletes it, D54), and DELETE on `auth_phone_matches` (match counts older than two days, D66), and DELETE on the tables PERSON erasure empties (D68; listed in the CHANGELOG).
 
 Configure it under `modules.auth` in `silokit.yaml`. The master secret comes from the vault (`vault://auth`, `secrets.master`, at least 32 bytes); every key is derived from it.
 

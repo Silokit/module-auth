@@ -1,6 +1,6 @@
 {
     "name": "auth",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "class": "optional",
     "contracts_version": "^0.2",
     "core_constraint": "^0.1",
@@ -82,5 +82,6 @@
         "subscribes": []
     },
     "owner": "silokit-auth",
-    "isolation": "in_process_trusted"
+    "isolation": "in_process_trusted",
+    "personal_data": true
 }

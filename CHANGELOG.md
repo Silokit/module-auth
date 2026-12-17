@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **PERSON erasure (D68, contracts pinned at `7ddaec7`).** Module 0.4.0, manifest `personal_data: true`;
+  `AuthModule` provides `AuthPersonEraser` (Hub scope, rule authentication.erasure): the PERSON's phone bindings,
+  recovery email, recoveries, devices, sessions and refresh tokens, passkeys with their user handle, passkey
+  challenges, grants, enrollments and session links, and the phone matches they asked, deleted in foreign-key order;
+  safe to repeat. *Setup:* the role needs DELETE on `auth_passkey_grants`, `auth_passkey_challenges`,
+  `auth_passkey_sessions`, `auth_refresh_tokens`, `auth_sessions`, `auth_passkeys`, `auth_passkey_handles`,
+  `auth_passkey_enrollments`, `auth_devices`, `auth_recoveries`, `auth_phone_bindings`. Needs module-core `1ed845f`
+  (manifests with `personal_data`). PostgreSQL-tested (40/40).
+
 - **Phone match (D66, contracts amendment v12.1.32, authentication 0.4.0, pinned at `7ecf939`).** Module 0.3.0;
   `auth.phone` 0.3.0. `PhoneAuth::matchPhone` answers which of the caller's candidate PERSONs holds a phone, or null:
   only an active binding, only a candidate, and only a PERSON with a PERSONA in the caller's Silo. A non-candidate's
