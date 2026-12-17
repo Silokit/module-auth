@@ -465,4 +465,81 @@ final class PhoneAuthPgTest extends PgTestCase
         $this->clock->advance(86400);
         self::refused(ErrorCode::InvalidTransition, fn () => $this->auth->decideRecovery(Contexts::persona(['rank_admin']), $r['recovery_id'], 'approve', 'Late.'));
     }
+
+    /** @param list<string> $candidates @return ?string the matched PERSON */
+    private function match(SiloContext $caller, string $phone, array $candidates, ?string $asker = null, string $purpose = 'rankini:marshal_check'): ?string
+    {
+        $out = $this->auth->matchPhone($caller, ['phone' => $phone, 'candidates' => $candidates, 'purpose' => $purpose]
+            + ($asker === null ? [] : ['asker_person_id' => $asker]));
+        self::assertContract($out, 'authentication/phone-match');
+
+        return $out['matched_person_id'];
+    }
+
+    public function testAPhoneMatchesOnlyACandidatesActiveBindingWithAPersonaHere(): void
+    {
+        [$pa, $pb, $px] = [self::phone(), self::phone(), self::phone()];
+        [$a, $b, $x] = array_map(fn (string $p): string => $this->signIn($p)['session']['person_id'], [$pa, $pb, $px]);
+        self::$hub->exec("INSERT INTO silokit_silos (silo_id, kind, status, country, timezone, placement_ref) VALUES
+            ('SILO-RANKINI-ZA', 'tenant', 'active', 'ZA', 'Africa/Johannesburg', 'main') ON CONFLICT DO NOTHING");
+        foreach ([$a, $b] as $person) {
+            $this->persons->createPersona(new \SiloKit\Contracts\Context\AuthenticatedRequest($this->app->principal, $this->app->requestId,
+                $this->app->correlationId, $this->app->security, $this->app->siloId->value), Id::of(IdType::Person, $person), 'marshal', [], self::key());
+        }
+
+        self::assertSame($a, $this->match($this->app, $pa, [$a, $b]));
+        self::assertNull($this->match($this->app, $pa, [$b]), 'its holder is not a candidate');
+        self::assertNull($this->match($this->app, $px, [$a, $b]), 'a non-candidate\'s phone is answered as unknown');
+        self::assertNull($this->match($this->app, $px, [$x]), 'a candidate with no PERSONA in this Silo');
+        self::assertNull($this->match($this->app, self::phone(), [$a, $b]), 'a phone nobody holds');
+        self::refused(ErrorCode::ValidationFailed, fn () => $this->match($this->app, $pa, [$a], purpose: 'sign_in'));
+        self::refused(ErrorCode::ValidationFailed, fn () => $this->match($this->app, '0821230001', [$a]));
+        $buyer = Contexts::persona(['buyer']);
+        $this->resolver->contexts[$buyer->principal->id()->value] = $buyer;
+        self::refused(ErrorCode::PolicyDenied, fn () => $this->match($buyer, $pa, [$a]));
+        $asked = end($this->policy->asked);
+        self::assertSame(['MATCH_PHONE', 'auth_phone', ['purpose' => 'rankini:marshal_check', 'candidate_count' => 1]],
+            [$asked->action, $asked->resourceType, $asked->attributes]);
+
+        // Nothing kept or audited carries the phone; the audit says what was asked and the answer.
+        foreach (['silokit_hub_audit_records' => 'record', 'auth_phone_matches' => 'auth_phone_matches'] as $table => $column) {
+            $all = json_encode(self::$hub->query("SELECT * FROM {$table}")->fetchAll(), JSON_THROW_ON_ERROR);
+            self::assertStringNotContainsString(substr($pa, 1), $all, $table);
+        }
+        $audit = self::$hub->query("SELECT record::text FROM silokit_hub_audit_records WHERE record->>'action' = 'MATCH_PHONE' ORDER BY 1")->fetchAll(\PDO::FETCH_COLUMN);
+        self::assertCount(5, $audit, 'every admitted call');
+        self::assertNotEmpty(array_filter($audit, static fn (string $r): bool => str_contains($r, $a) && str_contains($r, 'matched')));
+
+        // After a phone change the old number no longer matches its PERSON.
+        self::$hub->exec("UPDATE auth_phone_bindings SET status = 'retired' WHERE person_id = '{$a}'");
+        self::assertNull($this->match($this->app, $pa, [$a, $b]));
+    }
+
+    public function testPhoneMatchesAreLimitedPerAskerPhoneAndSilo(): void
+    {
+        $this->boot(['limits' => ['phone_match_per_asker_hour' => 2, 'phone_match_per_phone_hour' => 3, 'phone_match_per_silo_hour' => 10]]);
+        $zw = Contexts::service(Id::generate(IdType::ServicePrincipal), 'SILO-RANKINI-ZW');
+        $this->resolver->contexts[$zw->principal->id()->value] = $zw;
+        $asker = Id::generate(IdType::Person)->value;
+        $someone = [Id::generate(IdType::Person)->value];
+        $phone = self::phone();
+
+        $this->match($zw, $phone, $someone, $asker);
+        $this->match($zw, $phone, $someone, $asker);
+        self::refused(ErrorCode::RateLimited, fn () => $this->match($zw, $phone, $someone, $asker));
+        $this->match($zw, $phone, $someone);
+        self::refused(ErrorCode::RateLimited, fn () => $this->match($zw, $phone, $someone), 'the phone, by any asker');
+        for ($i = 0; $i < 7; ++$i) {
+            $this->match($zw, self::phone(), $someone);
+        }
+        self::assertNotContains(\SiloKit\Contracts\Authentication\AuthenticationRules::PHONE_MATCH_SIGNAL, $this->signals->types);
+        self::refused(ErrorCode::RateLimited, fn () => $this->match($zw, self::phone(), $someone));
+        self::assertContains(\SiloKit\Contracts\Authentication\AuthenticationRules::PHONE_MATCH_SIGNAL, $this->signals->types, 'Sniffer Dog hears the burst');
+        self::assertSame(10, (int) self::$hub->query("SELECT count(*) FROM auth_phone_matches WHERE silo_id = 'SILO-RANKINI-ZW'")->fetchColumn(), 'refusals are not counted');
+
+        // Rows older than two days go at the next match.
+        self::$hub->exec("UPDATE auth_phone_matches SET created_at = created_at - interval '3 days' WHERE silo_id = 'SILO-RANKINI-ZW'");
+        $this->match($zw, self::phone(), $someone);
+        self::assertSame(1, (int) self::$hub->query("SELECT count(*) FROM auth_phone_matches WHERE silo_id = 'SILO-RANKINI-ZW'")->fetchColumn());
+    }
 }

@@ -25,6 +25,7 @@ Sign people in with their phone number and a one-time code. Keep their sessions 
 - **Recovery**: by a proven recovery email, or attested by one person and approved by another before a deadline. The new phone then proves itself with a code.
 - **Recovery email** (D54): set with a code sent to it; read back masked (`recoveryEmail`); replacing or removing it also takes a code to the phone (`step_up`), and the old email is told. A removed email is deleted.
 - **Passkeys** (D65, WebAuthn L3): a PERSON's passkeys are a second factor beside the phone, never instead of it. A session pair may need `assurance: phishing_resistant`; then only the code **and** a passkey sign in (method `code_and_passkey`), and the phone alone gets `ASSURANCE_REQUIRED` before its grant is used. The first passkey needs an operator's enrollment (`issueEnrollment`, given to the person out of band) and a phone sign-in in the last 10 minutes; later ones need one of the person's passkeys, just asserted. Attestation `none`, user verification required, ES256, Ed25519 and RS256. A signature counter going backwards suspends the passkey and ends the sessions it started. Every change is told to the phone.
+- **Phone match** (D66): `matchPhone` tells a caller which of its own candidate PERSONs holds a phone, or null. Only an active binding, only a candidate, only a PERSON with a PERSONA in the caller's Silo; a non-candidate's phone is answered as unknown, so it cannot find strangers. Limited per asker, per phone and per Silo per hour (`phone_match_*` in `limits`); the Silo limit also signals `auth.phone_match_burst`.
 - **Secrecy**: codes, grants and tokens are never stored in clear, logged, audited, published or thrown. Phones and emails are sealed (XChaCha20-Poly1305) and kept as keyed fingerprints and masked forms.
 
 ## 3. Install and set up
@@ -39,7 +40,7 @@ Run its Hub migrations once, after Core's:
 $operations->migrateHubModule('auth', \SiloKit\Auth\AuthModule::hubMigrations());
 ```
 
-Its database role needs SELECT, INSERT and UPDATE on its Hub tables (including the `auth_passkey_*` ones), and DELETE on `auth_recovery_emails` (removing a recovery email deletes it, D54).
+Its database role needs SELECT, INSERT and UPDATE on its Hub tables (including the `auth_passkey_*` ones), DELETE on `auth_recovery_emails` (removing a recovery email deletes it, D54), and DELETE on `auth_phone_matches` (match counts older than two days, D66).
 
 Configure it under `modules.auth` in `silokit.yaml`. The master secret comes from the vault (`vault://auth`, `secrets.master`, at least 32 bytes); every key is derived from it.
 
@@ -92,6 +93,10 @@ $options = $passkeys->beginAssertion($svc, ['purpose' => 'sign_in', 'binding' =>
 $proof = $passkeys->finishAssertion($svc, ['challenge_id' => $options['challenge_id'], 'credential' => $credentialJson]);
 $signIn = $auth->startSession($svc, ['grant' => $grant['grant'], 'passkey_grant' => $proof['grant'],
     'audience' => 'admin', 'channel' => 'web', 'device_id' => $deviceId]);
+
+// Which of my marshals holds this phone? Policy decides MATCH_PHONE on auth_phone by purpose.
+$match = $auth->matchPhone($svc, ['phone' => '+27821230001', 'candidates' => $marshalPersonIds,
+    'purpose' => 'rankini:marshal_check', 'asker_person_id' => $askerPersonId]);   // ['matched_person_id' => 'per_…' or null]
 ```
 
 ## 5. Not yet

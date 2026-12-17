@@ -1,6 +1,6 @@
 {
     "name": "auth",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "class": "optional",
     "contracts_version": "^0.2",
     "core_constraint": "^0.1",
@@ -14,7 +14,7 @@
         {
             "id": "auth.phone",
             "extension_contract": "SiloKit\\Contracts\\Authentication\\PhoneAuthentication",
-            "extension_contract_version": "0.2.0"
+            "extension_contract_version": "0.3.0"
         },
         {
             "id": "auth.person_phones",
@@ -41,6 +41,7 @@
             "CONSUME_GRANT",
             "ENROLL",
             "ISSUE_CHALLENGE",
+            "MATCH_PHONE",
             "PROVE_RECOVERY_EMAIL",
             "READ",
             "RECORD_RECOVERY_PROOF",

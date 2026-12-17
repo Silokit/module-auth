@@ -361,6 +361,53 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones, Passkeys
         ], $this->rows($tx->connection(), 'SELECT * FROM auth_devices WHERE person_id = :p ORDER BY first_seen_at, device_ref', ['p' => $personId->value])));
     }
 
+    public function matchPhone(SiloContext $caller, #[\SensitiveParameter] array $request): array
+    {
+        $r = Rules::checkPhoneMatch($request);
+        $this->authorize($caller, 'MATCH_PHONE', 'auth_phone', null, ['purpose' => $r['purpose'], 'candidate_count' => \count($r['candidates'])]);
+        $fingerprint = Rules::fingerprint($this->keys->fingerprint, 'phone', $r['phone']);
+
+        return $this->run($caller, function (WorkTransaction $tx) use ($caller, $r, $fingerprint): array|Refusal {
+            $pdo = $tx->connection();
+            $now = $this->now();
+            $silo = $caller->siloId->value;
+            $pdo->prepare('DELETE FROM auth_phone_matches WHERE created_at < :old')->execute(['old' => $this->after($now, -Rules::PHONE_MATCH_RETENTION_SECONDS)]);
+            $from = $this->after($now, -3600);
+            $count = function (string $where, array $params) use ($pdo, $from, $now): int {
+                $q = $pdo->prepare("SELECT count(*) FROM auth_phone_matches WHERE {$where} AND created_at > :from AND created_at <= :now");
+                $q->execute($params + ['from' => $from, 'now' => $now->toString()]);
+
+                return (int) $q->fetchColumn();
+            };
+            $counts = ['asker' => $r['asker_person_id'] === null ? 0 : $count('asker_person_id = :a', ['a' => $r['asker_person_id']]),
+                'phone' => $count('silo_id = :s AND phone_fingerprint = :f', ['s' => $silo, 'f' => $fingerprint]),
+                'silo' => $count('silo_id = :s', ['s' => $silo])];
+            $limit = Rules::phoneMatchLimit($counts, $this->config->limits, $r['asker_person_id'] !== null);
+            $trace = ['phone_fingerprint' => $fingerprint, 'purpose' => $r['purpose'], 'candidate_count' => \count($r['candidates'])]
+                + ($r['asker_person_id'] === null ? [] : ['asker_person_id' => $r['asker_person_id']]);
+            if ($limit !== null) {
+                $tx->audit()->record($caller, 'MATCH_PHONE', 'auth_phone', null, AuditResult::Failed, $limit, null, $trace);
+                if ($limit === 'phone_match_per_silo_hour') {
+                    $this->signal($caller, Rules::PHONE_MATCH_SIGNAL, ['purpose' => $r['purpose']]);
+                }
+
+                return new Refusal(new SiloKitException(ErrorCode::RateLimited, 'Too many phone checks. Try again later.'));
+            }
+            $pdo->prepare('INSERT INTO auth_phone_matches (silo_id, phone_fingerprint, asker_person_id, purpose, created_at) VALUES (:s, :f, :a, :p, :now)')
+                ->execute(['s' => $silo, 'f' => $fingerprint, 'a' => $r['asker_person_id'], 'p' => $r['purpose'], 'now' => $now->toString()]);
+            // By the fingerprint, never by opening sealed phones: the same work whoever holds the phone.
+            $q = $pdo->prepare("SELECT person_id FROM auth_phone_bindings WHERE phone_fingerprint = :f AND status = 'active'
+                AND person_id = ANY(CAST(:c AS text[]))");
+            $q->execute(['f' => $fingerprint, 'c' => '{' . implode(',', $r['candidates']) . '}']);
+            $bound = $q->fetchColumn();
+            $matched = \is_string($bound) && $this->holdsPersona($caller, Id::of(IdType::Person, $bound)) ? $bound : null;
+            $tx->audit()->record($caller, 'MATCH_PHONE', 'auth_phone', null, AuditResult::Success, $matched === null ? 'none' : 'matched', null,
+                $trace + ['matched_person_id' => $matched]);
+
+            return ['matched_person_id' => $matched];
+        });
+    }
+
     public function verifyAccess(#[\SensitiveParameter] string $accessToken, string $audience): array
     {
         return Rules::verifyAccess($this->keys->access, $accessToken, $audience, $this->now()->value->getTimestamp());

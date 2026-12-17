@@ -2,6 +2,17 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Phone match (D66, contracts amendment v12.1.32, authentication 0.4.0, pinned at `7ecf939`).** Module 0.3.0;
+  `auth.phone` 0.3.0. `PhoneAuth::matchPhone` answers which of the caller's candidate PERSONs holds a phone, or null:
+  only an active binding, only a candidate, and only a PERSON with a PERSONA in the caller's Silo. A non-candidate's
+  phone is answered like an unknown one. Policy action `MATCH_PHONE` on `auth_phone` with `purpose` and
+  `candidate_count`.
+  - Hub migration `hub/0003_phone_matches.sql`: one row per admitted match (fingerprint, asker, purpose; never the phone
+    or the answer), deleted after two days. Limits `phone_match_per_asker_hour` (20), `phone_match_per_phone_hour`
+    (30) and `phone_match_per_silo_hour` (2000) in `auth.limits`; checked before the match, refusals not counted;
+    the Silo limit also signals `auth.phone_match_burst`. Audited with the fingerprint and the answer.
+  - *Setup:* grant SELECT, INSERT, DELETE on `auth_phone_matches` (and its sequence). PostgreSQL-tested (39/39).
+
 - **Passkeys (D65, contracts amendment v12.1.28, authentication 0.3.0, pinned at `8f0706d`).** `PhoneAuth` implements
   `Authentication\Passkeys` (trait `PasskeyCeremonies`); `AuthModule::$passkeys`; capability `auth.passkeys`.
   - Hub migration `hub/0002_passkeys.sql`: user handles, passkeys, ceremonies (challenges kept as keyed hashes),

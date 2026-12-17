@@ -34,9 +34,11 @@ final readonly class AuthConfig
         'access_ttl_seconds' => 900, 'new_device_mode' => 'notify', 'suspicious_lock_seconds' => 1800,
         'retired_phone_block_seconds' => 7776000, 'recovery_deadline_seconds' => 86400];
     public const DEFAULT_LIMITS = ['per_target_hour' => 5, 'per_target_day' => 10, 'per_ip_minute' => 20, 'per_scope_minute' => 100,
-        'global_minute' => 1000, 'persons_per_device' => 2];
+        'global_minute' => 1000, 'persons_per_device' => 2, 'phone_match_per_asker_hour' => 20, 'phone_match_per_phone_hour' => 30,
+        'phone_match_per_silo_hour' => 2000];
     private const LIMIT_BOUNDS = ['per_target_hour' => [1, 100], 'per_target_day' => [1, 500], 'per_ip_minute' => [1, 10000],
-        'per_scope_minute' => [1, 100000], 'global_minute' => [1, 1000000], 'persons_per_device' => [1, 20]];
+        'per_scope_minute' => [1, 100000], 'global_minute' => [1, 1000000], 'persons_per_device' => [1, 20],
+        'phone_match_per_asker_hour' => [1, 1000], 'phone_match_per_phone_hour' => [1, 1000], 'phone_match_per_silo_hour' => [10, 100000]];
     public const DEFAULT_TEXTS = [
         'code' => 'Your code is {code}. It expires in {minutes} minutes. Never share it with anyone.',
         'new_device' => 'New sign-in to your account on {channel}. Was this you? If not, answer NO in your app now.',
