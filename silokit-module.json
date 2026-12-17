@@ -1,6 +1,6 @@
 {
     "name": "auth",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "class": "optional",
     "contracts_version": "^0.2",
     "core_constraint": "^0.1",
@@ -20,6 +20,11 @@
             "id": "auth.person_phones",
             "extension_contract": "SiloKit\\Contracts\\Authentication\\PersonPhones",
             "extension_contract_version": "0.1.0"
+        },
+        {
+            "id": "auth.passkeys",
+            "extension_contract": "SiloKit\\Contracts\\Authentication\\Passkeys",
+            "extension_contract_version": "0.1.0"
         }
     ],
     "permissions": {
@@ -31,14 +36,19 @@
         "actions": [
             "ANSWER_NEW_DEVICE",
             "APPROVE",
+            "ASSERT",
             "COMPLETE_RECOVERY",
             "CONSUME_GRANT",
+            "ENROLL",
             "ISSUE_CHALLENGE",
             "PROVE_RECOVERY_EMAIL",
             "READ",
             "RECORD_RECOVERY_PROOF",
             "REFRESH_SESSION",
+            "REGISTER",
             "REMOVE_RECOVERY_EMAIL",
+            "REVOKE",
+            "REVOKE_OWN",
             "REVOKE_SESSION",
             "SET_RECOVERY_EMAIL",
             "START_RECOVERY",
@@ -63,7 +73,10 @@
             "RecoveryRejected",
             "RecoveryCompleted",
             "RecoveryEmailChanged",
-            "RecoveryEmailRemoved"
+            "RecoveryEmailRemoved",
+            "PasskeyRegistered",
+            "PasskeyRevoked",
+            "PasskeySuspended"
         ],
         "subscribes": []
     },

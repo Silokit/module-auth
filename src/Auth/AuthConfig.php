@@ -12,14 +12,18 @@ use SiloKit\Contracts\Error\ContractViolation;
  * authentication.challenge-limits). Values not given take these defaults:
  *   policy: contracts authentication/code-policy;
  *   limits: contracts authentication/limits;
- *   sessions: [{audience, channel, seconds}] — the only audiences and channels a session may have, so an
- *             audience left out of a channel cannot sign in there (Rankini: admin on web only);
+ *   sessions: [{audience, channel, seconds, assurance?}] — the only audiences and channels a session may have, so
+ *             an audience left out of a channel cannot sign in there (Rankini: admin on web only); `assurance`
+ *             `phishing_resistant` makes it need a passkey (D65, rule authentication.session-assurance);
+ *   passkeys: {rp_id, rp_name, origins, enrollment_ttl?} (rule authentication.passkey-config); without it, passkey
+ *             ceremonies are refused. `http://localhost` only outside production;
  *   assertion_principals: {channel: service principal id, or a list of them} — who may assert a phone on that
  *             channel (A7). Service principals belong to one Silo, so a deployment with several Silos names
  *             one per Silo; each asserts only in its own;
  *   access_kid: the key id in access tokens;
- *   texts: code, new_device, recovered, email_changed, email_removed: message text with {code}, {minutes},
- *          {channel}, {email} (the masked new email) (English defaults; an
+ *   texts: code, new_device, recovered, email_changed, email_removed, passkey_added, passkey_revoked,
+ *          passkey_suspended: message text with {code}, {minutes}, {channel}, {email} (the masked new email),
+ *          {name} (the passkey's label) (English defaults; an
  *          application that renders its own languages sets them).
  * Settings per Silo or place (module-configuration) are not read yet: one policy for the deployment.
  */
@@ -39,12 +43,17 @@ final readonly class AuthConfig
         'recovered' => 'Your account was moved to a new phone number. If this was not you, contact support at once.',
         'email_changed' => 'Your recovery email was changed to {email}. If this was not you, contact support at once.',
         'email_removed' => 'This email is no longer your account\'s recovery email. If this was not you, contact support at once.',
+        'passkey_added' => 'A passkey ({name}) was added to your account. If this was not you, contact support at once.',
+        'passkey_revoked' => 'A passkey ({name}) was removed from your account. If this was not you, contact support at once.',
+        'passkey_suspended' => 'Your passkey ({name}) was stopped because it may have been copied. Contact support to replace it.',
     ];
 
     /**
      * @param array<string, mixed> $policy
      * @param array<string, int> $limits
      * @param array<string, int> $sessions "<audience> <channel>" => seconds
+     * @param array<string, string> $assurance "<audience> <channel>" => the assurance it needs
+     * @param ?array{rp_id: string, rp_name: string, origins: list<string>, enrollment_ttl: int} $passkeys
      * @param array<string, list<string>> $assertionPrincipals channel => the service principal ids that may assert on it
      * @param array<string, string> $texts
      */
@@ -55,11 +64,13 @@ final readonly class AuthConfig
         public array $assertionPrincipals,
         public string $accessKid,
         public array $texts,
+        public array $assurance = [],
+        public ?array $passkeys = null,
     ) {
     }
 
     /** @param array<string, mixed> $config */
-    public static function from(array $config): self
+    public static function from(array $config, bool $testMode = false): self
     {
         $policy = array_replace(self::DEFAULT_POLICY, self::map($config, 'policy'));
         Rules::checkCodePolicy($policy);
@@ -73,15 +84,23 @@ final readonly class AuthConfig
             }
         }
         $sessions = [];
+        $assurance = [];
         foreach (\is_array($config['sessions'] ?? null) ? $config['sessions'] : [] as $s) {
             $audience = $s['audience'] ?? null;
             $channel = $s['channel'] ?? null;
             $seconds = $s['seconds'] ?? null;
+            if (array_diff(array_keys($s), ['audience', 'channel', 'seconds', 'assurance']) !== []
+                || (isset($s['assurance']) && !\in_array($s['assurance'], ['single_factor', 'phishing_resistant'], true))) {
+                throw ContractViolation::validation('auth.sessions are {audience, channel, seconds, assurance?}; assurance is single_factor or phishing_resistant.');
+            }
             if (!\is_string($audience) || !\is_string($channel) || preg_match(Rules::NAME, $audience) !== 1 || preg_match(Rules::NAME, $channel) !== 1
                 || !\is_int($seconds) || $seconds < 300 || $seconds > 7776000) {
                 throw ContractViolation::validation('auth.sessions are {audience, channel, seconds} with names and 300–7776000 seconds.');
             }
             $sessions["{$audience} {$channel}"] = $seconds;
+            if (isset($s['assurance'])) {
+                $assurance["{$audience} {$channel}"] = $s['assurance'];
+            }
         }
         if ($sessions === []) {
             throw ContractViolation::validation('auth.sessions names at least one audience and channel.');
@@ -102,15 +121,24 @@ final readonly class AuthConfig
         $texts = array_replace(self::DEFAULT_TEXTS, self::map($config, 'texts'));
         if (array_keys($texts) !== array_keys(self::DEFAULT_TEXTS) || array_filter($texts, static fn ($t): bool => !\is_string($t) || $t === '' || \strlen($t) > 300) !== []
             || !str_contains($texts['code'], '{code}')) {
-            throw ContractViolation::validation('auth.texts are code (with {code}), new_device, recovered, email_changed and email_removed, each 1–300 characters.');
+            throw ContractViolation::validation('auth.texts are code (with {code}), new_device, recovered, email_changed, email_removed and the passkey notices, each 1–300 characters.');
+        }
+        $passkeys = isset($config['passkeys']) ? Rules::checkPasskeyConfig(self::map($config, 'passkeys'), $testMode) : null;
+        if ($passkeys === null && \in_array('phishing_resistant', $assurance, true)) {
+            throw ContractViolation::validation('auth.sessions requires phishing_resistant somewhere, so auth.passkeys must be configured.');
         }
 
-        return new self($policy, $limits, $sessions, $assertions, $kid, $texts);
+        return new self($policy, $limits, $sessions, $assertions, $kid, $texts, $assurance, $passkeys);
     }
 
     public function sessionSeconds(string $audience, string $channel): ?int
     {
         return $this->sessions["{$audience} {$channel}"] ?? null;
+    }
+
+    public function sessionAssurance(string $audience, string $channel): ?string
+    {
+        return $this->assurance["{$audience} {$channel}"] ?? null;
     }
 
     /** @return array<string, mixed> */

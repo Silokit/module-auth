@@ -24,6 +24,7 @@ Sign people in with their phone number and a one-time code. Keep their sessions 
 - **The PERSON**: the first sign-in creates it in the Hub with auth_ref `silokit.phone` and an opaque subject `aus_<ULID>`. The subject does not change when the phone does.
 - **Recovery**: by a proven recovery email, or attested by one person and approved by another before a deadline. The new phone then proves itself with a code.
 - **Recovery email** (D54): set with a code sent to it; read back masked (`recoveryEmail`); replacing or removing it also takes a code to the phone (`step_up`), and the old email is told. A removed email is deleted.
+- **Passkeys** (D65, WebAuthn L3): a PERSON's passkeys are a second factor beside the phone, never instead of it. A session pair may need `assurance: phishing_resistant`; then only the code **and** a passkey sign in (method `code_and_passkey`), and the phone alone gets `ASSURANCE_REQUIRED` before its grant is used. The first passkey needs an operator's enrollment (`issueEnrollment`, given to the person out of band) and a phone sign-in in the last 10 minutes; later ones need one of the person's passkeys, just asserted. Attestation `none`, user verification required, ES256, Ed25519 and RS256. A signature counter going backwards suspends the passkey and ends the sessions it started. Every change is told to the phone.
 - **Secrecy**: codes, grants and tokens are never stored in clear, logged, audited, published or thrown. Phones and emails are sealed (XChaCha20-Poly1305) and kept as keyed fingerprints and masked forms.
 
 ## 3. Install and set up
@@ -38,7 +39,7 @@ Run its Hub migrations once, after Core's:
 $operations->migrateHubModule('auth', \SiloKit\Auth\AuthModule::hubMigrations());
 ```
 
-Its database role needs SELECT, INSERT and UPDATE on its Hub tables, and DELETE on `auth_recovery_emails` (removing a recovery email deletes it, D54).
+Its database role needs SELECT, INSERT and UPDATE on its Hub tables (including the `auth_passkey_*` ones), and DELETE on `auth_recovery_emails` (removing a recovery email deletes it, D54).
 
 Configure it under `modules.auth` in `silokit.yaml`. The master secret comes from the vault (`vault://auth`, `secrets.master`, at least 32 bytes); every key is derived from it.
 
@@ -47,11 +48,16 @@ modules:
   auth:
     sessions:                       # the only audience/channel pairs that may sign in
       - { audience: client, channel: web, seconds: 2592000 }
-      - { audience: admin,  channel: web, seconds: 28800 }
+      - { audience: admin,  channel: web, seconds: 28800, assurance: phishing_resistant }   # needs passkeys
     policy: { new_device_mode: notify }   # code_length, code_ttl_seconds, max_attempts, … (contract bounds)
     limits: { per_target_hour: 5 }
     assertion_principals: { whatsapp: spn_… }   # channels allowed to assert a phone they have seen
-    texts: { code: "Your code is {code}. It expires in {minutes} minutes." }   # also new_device, recovered, email_changed, email_removed
+    passkeys:                       # the relying party (rule authentication.passkey-config)
+      rp_id: example.com
+      rp_name: Example
+      origins: [https://admin.example.com]   # https; http://localhost only outside production
+      enrollment_ttl: 86400
+    texts: { code: "Your code is {code}. It expires in {minutes} minutes." }   # also new_device, recovered, email_changed, email_removed, passkey_added, passkey_revoked, passkey_suspended
 ```
 
 Policy decides every call. The resources and actions are listed in `PhoneAuthentication` (module-core-contracts). The application's integration service principal signs people in, and Policy roles decide who may attest or approve a recovery.
@@ -71,6 +77,23 @@ $signIn = $auth->startSession($svc, ['grant' => $grant['grant'], 'audience' => '
 $claims = $auth->verifyAccess($accessToken, 'client');   // on every request
 ```
 
+Passkeys (`$kit->extension('auth')->passkeys`). The browser side is `navigator.credentials.create()/get()` with the `public_key` options returned, and posts back the credential's JSON (symfony-bundle ships a helper):
+
+```php
+$passkeys = $kit->extension('auth')->passkeys;
+$enrollment = $passkeys->issueEnrollment($operator, $personId, 'new Admin');          // once, out of band
+$options = $passkeys->beginRegistration($svc, $sessionId);                             // signed in by phone
+$passkey = $passkeys->finishRegistration($svc, ['challenge_id' => $options['challenge_id'], 'session_id' => $sessionId,
+    'name' => 'Laptop', 'credential' => $credentialJson, 'enrollment' => $enrollment['enrollment']]);
+
+// Signing in where the pair needs phishing_resistant: the code grant first, then the passkey bound to it.
+$binding = ['action' => 'auth.sign_in', 'channel' => 'web', 'audience' => 'admin'];
+$options = $passkeys->beginAssertion($svc, ['purpose' => 'sign_in', 'binding' => $binding, 'grant' => $grant['grant']]);
+$proof = $passkeys->finishAssertion($svc, ['challenge_id' => $options['challenge_id'], 'credential' => $credentialJson]);
+$signIn = $auth->startSession($svc, ['grant' => $grant['grant'], 'passkey_grant' => $proof['grant'],
+    'audience' => 'admin', 'channel' => 'web', 'device_id' => $deviceId]);
+```
+
 ## 5. Not yet
 
 - Per-Silo or per-place policy through module-configuration: one deployment-wide policy for now.
@@ -82,5 +105,5 @@ $claims = $auth->verifyAccess($accessToken, 'client');   // on every request
 ```bash
 COMPOSER=composer.local.json composer install
 vendor/bin/phpunit --testsuite unit,conformance
-SILOKIT_TEST_PG_DSN=… SILOKIT_REQUIRE_PG=1 vendor/bin/phpunit --testsuite integration
+SILOKIT_TEST_PG_DSN=… SILOKIT_REQUIRE_PG=1 vendor/bin/phpunit --testsuite integration   # passkeys with a software authenticator
 ```

@@ -2,6 +2,22 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Passkeys (D65, contracts amendment v12.1.28, authentication 0.3.0, pinned at `8f0706d`).** `PhoneAuth` implements
+  `Authentication\Passkeys` (trait `PasskeyCeremonies`); `AuthModule::$passkeys`; capability `auth.passkeys`.
+  - Hub migration `hub/0002_passkeys.sql`: user handles, passkeys, ceremonies (challenges kept as keyed hashes),
+    passkey grants, operator enrollments, and `auth_passkey_sessions` (which sessions a passkey started; the session
+    row keeps `code`, its method reads `code_and_passkey` through this table).
+  - WebAuthn registration and assertion checks in `Passkey\Ceremony` over a strict CBOR subset (`Passkey\Cbor`);
+    signatures by `web-auth/cose-lib`. Matches the contracts reference on every vector.
+  - `auth.sessions[].assurance` (`phishing_resistant` refuses the phone alone with `ASSURANCE_REQUIRED`, before any
+    grant is used); `startSession` takes `passkey_grant`. `auth.passkeys` {rp_id, rp_name, origins, enrollment_ttl}.
+  - A counter going back suspends the passkey (`clone_suspected`), ends its sessions (reason `administrative`) and
+    signals `auth.passkey_clone_suspected`. Events PasskeyRegistered, PasskeyRevoked, PasskeySuspended; texts
+    `passkey_added`, `passkey_revoked`, `passkey_suspended`.
+  - *Setup:* grant SELECT, INSERT, UPDATE on the `auth_passkey_*` tables. New dependencies `web-auth/cose-lib` ^4.8.2,
+    `spomky-labs/cbor-php` ^3.4.3 and `spomky-labs/pki-framework` ^1.6.4 (the earlier releases have advisories).
+  PostgreSQL-tested with a software authenticator (37/37).
+
 - **A PERSON's phone for module-communications (D62).** `PhoneAuth` implements `Authentication\PersonPhones`:
   `phoneOf` opens the active binding's phone for `sms` or `whatsapp` (null when none), `holdsPersona` asks Core's
   PERSON directory as the caller (false where its Policy may not read PERSONAs). `AuthModule::$personPhones`;

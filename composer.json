@@ -1,6 +1,6 @@
 {
     "name": "silokit/module-auth",
-    "description": "SiloKit Auth (D52): phone sign-in, purpose-bound one-time codes and grants, sessions with refresh rotation, devices and \"was it you?\", phone-change recovery. Records in the Hub; codes leave through module-communications.",
+    "description": "SiloKit Auth (D52): phone sign-in, purpose-bound one-time codes and grants, sessions with refresh rotation, devices and \"was it you?\", phone-change recovery, passkeys (WebAuthn, D65). Records in the Hub; codes leave through module-communications.",
     "type": "library",
     "license": "proprietary",
     "keywords": [
@@ -8,7 +8,8 @@
         "authentication",
         "otp",
         "sessions",
-        "recovery"
+        "recovery",
+        "passkeys"
     ],
     "repositories": [
         {
@@ -24,9 +25,13 @@
     "prefer-stable": true,
     "require": {
         "php": "^8.2",
+        "ext-openssl": "*",
         "ext-pdo": "*",
         "ext-sodium": "*",
-        "silokit/module-core-contracts": "^0.1@dev"
+        "silokit/module-core-contracts": "^0.1@dev",
+        "spomky-labs/cbor-php": "^3.4.3",
+        "spomky-labs/pki-framework": "^1.6.4",
+        "web-auth/cose-lib": "^4.8.2"
     },
     "require-dev": {
         "opis/json-schema": "^2.3",
@@ -57,7 +62,7 @@
         },
         "silokit": {
             "module-type": "auth",
-            "contracts-version": "0.2.0",
+            "contracts-version": "0.3.0",
             "provider": "SiloKit\\Auth\\AuthModule"
         }
     }

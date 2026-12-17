@@ -6,6 +6,7 @@ namespace SiloKit\Auth;
 
 use SiloKit\Contracts\Audit\AuditResult;
 use SiloKit\Contracts\Authentication\AuthenticationRules as Rules;
+use SiloKit\Contracts\Authentication\Passkeys;
 use SiloKit\Contracts\Authentication\PersonPhones;
 use SiloKit\Contracts\Authentication\PhoneAuthentication;
 use SiloKit\Contracts\Communications\Messages;
@@ -42,8 +43,10 @@ use SiloKit\Contracts\Time\Timestamp;
  * whose code could not be queued does not exist. Nothing here logs, audits, publishes or throws a code,
  * grant, token, phone or email.
  */
-final class PhoneAuth implements PhoneAuthentication, PersonPhones
+final class PhoneAuth implements PhoneAuthentication, PersonPhones, Passkeys
 {
+    use PasskeyCeremonies;
+
     private const PRODUCER = 'module-auth';
     private const TARGETS = ['phone', 'email', 'session_id', 'person_id', 'recovery_id'];
     private const ASSERTION_MAX_AGE = 300;
@@ -186,11 +189,15 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
 
     public function startSession(SiloContext $caller, #[\SensitiveParameter] array $request): array
     {
-        self::only($request, ['grant', 'audience', 'channel', 'device_id', 'ip_country'], ['grant', 'audience', 'channel', 'device_id']);
+        self::only($request, ['grant', 'audience', 'channel', 'device_id', 'ip_country', 'passkey_grant'], ['grant', 'audience', 'channel', 'device_id']);
         [$grant, $audience, $channel, $device] = [self::str($request['grant']), self::str($request['audience']), self::str($request['channel']), self::str($request['device_id'])];
+        $passkeyGrant = isset($request['passkey_grant']) ? self::str($request['passkey_grant']) : null;
+        $method = $passkeyGrant === null ? 'code' : 'code_and_passkey';
         $country = self::country($request['ip_country'] ?? null);
         $seconds = $this->lifetime($audience, $channel);
-        $this->authorize($caller, 'START_SESSION', 'auth_session', null, ['audience' => $audience, 'channel' => $channel, 'method' => 'code']);
+        // D65: refused before any grant is consumed, so the person can still add the factor and sign in.
+        Rules::assuranceAdmits($this->config->sessionAssurance($audience, $channel), Rules::sessionAssurance($method));
+        $this->authorize($caller, 'START_SESSION', 'auth_session', null, ['audience' => $audience, 'channel' => $channel, 'method' => $method]);
         $binding = ['action' => 'auth.sign_in', 'channel' => $channel, 'audience' => $audience];
 
         // The phone behind the grant, without consuming it yet: a PERSON may have to be created first, in Core's own transaction.
@@ -201,10 +208,21 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
         });
         [$subject, $first] = $this->bindingFor($caller, $phone, $fingerprint);
 
-        return $this->run($caller, function (WorkTransaction $tx) use ($caller, $grant, $binding, $subject, $device, $country, $audience, $channel, $seconds, $first, $phone): array|Refusal {
-            $this->consumeIn($tx->connection(), $grant, 'sign_in', $binding);
+        return $this->run($caller, function (WorkTransaction $tx) use ($caller, $grant, $passkeyGrant, $binding, $subject, $device, $country, $audience, $channel, $seconds, $first, $phone): array|Refusal {
+            $pdo = $tx->connection();
+            $this->consumeIn($pdo, $grant, 'sign_in', $binding);
+            $passkeyId = null;
+            if ($passkeyGrant !== null) {
+                // The passkey must be the phone's PERSON's, asserted for this very sign-in (rule authentication.session-assurance).
+                $person = $this->row($pdo, "SELECT person_id FROM auth_phone_bindings WHERE subject = :s AND status = 'active'", ['s' => $subject])['person_id'] ?? null;
+                $g = $this->consumePasskeyGrant($pdo, $passkeyGrant, 'sign_in', $binding);
+                if ($g === null || $person === null || $g['person_id'] !== $person) {
+                    throw new SiloKitException(ErrorCode::Unauthenticated, 'The passkey does not prove this sign-in.');
+                }
+                $passkeyId = $g['passkey_id'];
+            }
 
-            return $this->signIn($tx, $caller, $subject, $first, $phone, $audience, $channel, $device, $country, $seconds, 'code');
+            return $this->signIn($tx, $caller, $subject, $first, $phone, $audience, $channel, $device, $country, $seconds, 'code', $passkeyId);
         });
     }
 
@@ -223,6 +241,7 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
             throw new SiloKitException(ErrorCode::Unauthenticated, 'The assertion is not fresh.');
         }
         $seconds = $this->lifetime($audience, $channel);
+        Rules::assuranceAdmits($this->config->sessionAssurance($audience, $channel), Rules::sessionAssurance('channel_assertion'));
         $this->authorize($caller, 'START_SESSION', 'auth_session', null, ['audience' => $audience, 'channel' => $channel, 'method' => 'channel_assertion']);
         $phone = Recipient::of('sms', self::str($assertion['phone']))->value();
         [$subject, $first] = $this->bindingFor($caller, $phone, Rules::fingerprint($this->keys->fingerprint, 'phone', $phone));
@@ -328,7 +347,8 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
         $this->authorize($caller, 'READ', 'auth_session', null, ['person_id' => $personId->value]);
 
         return $this->run($caller, fn (WorkTransaction $tx): array => array_map($this->sessionDoc(...),
-            $this->rows($tx->connection(), 'SELECT * FROM auth_sessions WHERE person_id = :p ORDER BY created_at DESC, session_id', ['p' => $personId->value])));
+            $this->rows($tx->connection(), 'SELECT s.*, p.passkey_id FROM auth_sessions s LEFT JOIN auth_passkey_sessions p USING (session_id)
+                WHERE s.person_id = :p ORDER BY s.created_at DESC, s.session_id', ['p' => $personId->value])));
     }
 
     public function devices(SiloContext $caller, Id $personId): array
@@ -848,7 +868,7 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
      * @return array<string, mixed>|Refusal contracts authentication/sign-in
      */
     private function signIn(WorkTransaction $tx, SiloContext $caller, string $subject, bool $first, string $phone, string $audience, string $channel,
-        #[\SensitiveParameter] string $device, ?string $country, int $seconds, string $method): array|Refusal
+        #[\SensitiveParameter] string $device, ?string $country, int $seconds, string $method, ?string $passkeyId = null): array|Refusal
     {
         $pdo = $tx->connection();
         $now = $this->now();
@@ -899,6 +919,10 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
         $pdo->prepare('INSERT INTO auth_sessions (session_id, person_id, audience, channel, device_ref, method, status, ip_country, authenticated_at, expires_at, created_at)
             VALUES (:id, :p, :a, :c, :d, :m, :s, :country, :now, :expires, :now)')->execute(['id' => $id, 'p' => $personId, 'a' => $audience, 'c' => $channel,
                 'd' => $ref, 'm' => $method, 's' => $start['status'], 'country' => $country, 'now' => $now->toString(), 'expires' => $this->after($now, $seconds)]);
+        if ($passkeyId !== null) {
+            $pdo->prepare('INSERT INTO auth_passkey_sessions (session_id, passkey_id) VALUES (:s, :k)')->execute(['s' => $id, 'k' => $passkeyId]);
+            $method = 'code_and_passkey';
+        }
         $session = $this->session($pdo, $id);
         $tx->audit()->record($caller, 'START_SESSION', 'auth_session', $id, AuditResult::Success, null, null,
             ['person_id' => $personId, 'audience' => $audience, 'channel' => $channel, 'method' => $method, 'status' => $start['status']]);
@@ -924,7 +948,7 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
         $exp = min($iat + $this->config->policy['access_ttl_seconds'], Timestamp::parse(self::ts($session['expires_at']))->value->getTimestamp());
         $claims = ['iss' => 'silokit', 'sub' => $session['person_id'], 'sid' => $session['session_id'], 'aud' => $session['audience'],
             'chn' => $session['channel'], 'dev' => $session['device_ref'], 'sst' => $session['status'] === 'active' ? 'active' : 'pending',
-            'amr' => 'single_factor', 'auth_time' => Timestamp::parse(self::ts($session['authenticated_at']))->value->getTimestamp(), 'iat' => $iat, 'exp' => $exp];
+            'amr' => Rules::sessionAssurance($this->methodOf($pdo, $session)), 'auth_time' => Timestamp::parse(self::ts($session['authenticated_at']))->value->getTimestamp(), 'iat' => $iat, 'exp' => $exp];
 
         return ['session_id' => $session['session_id'], 'session_status' => $session['status'],
             'access' => ['token' => Rules::accessToken($this->keys->access, $this->config->accessKid, $claims), 'expires_at' => self::unix($exp)],
@@ -1001,8 +1025,8 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
     /** @return array<string, mixed> */
     private function session(\PDO $pdo, string $sessionId, bool $forUpdate = false): array
     {
-        return $this->row($pdo, 'SELECT * FROM auth_sessions WHERE session_id = :id' . ($forUpdate ? ' FOR UPDATE' : ''), ['id' => $sessionId])
-            ?? throw new SiloKitException(ErrorCode::ResourceNotFound, 'No such session.');
+        return $this->row($pdo, 'SELECT s.*, p.passkey_id FROM auth_sessions s LEFT JOIN auth_passkey_sessions p USING (session_id) WHERE s.session_id = :id'
+            . ($forUpdate ? ' FOR UPDATE OF s' : ''), ['id' => $sessionId]) ?? throw new SiloKitException(ErrorCode::ResourceNotFound, 'No such session.');
     }
 
     /** @return array<string, mixed> */
@@ -1099,9 +1123,26 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones
     private function sessionDoc(array $s): array
     {
         return ['session_id' => $s['session_id'], 'person_id' => $s['person_id'], 'audience' => $s['audience'], 'channel' => $s['channel'],
-            'device_ref' => $s['device_ref'], 'method' => $s['method'], 'status' => $s['status'], 'authentication_assurance' => 'single_factor',
+            'device_ref' => $s['device_ref'], 'method' => self::method($s), 'status' => $s['status'], 'authentication_assurance' => Rules::sessionAssurance(self::method($s)),
+            'passkey_id' => $s['passkey_id'] ?? null,
             'authenticated_at' => self::ts($s['authenticated_at']), 'expires_at' => self::ts($s['expires_at']), 'created_at' => self::ts($s['created_at']),
             'revoked_reason' => $s['revoked_reason']];
+    }
+
+    /** A session row's method, with `code_and_passkey` from auth_passkey_sessions (its own CHECK keeps `code`). @param array<string, mixed> $s */
+    private static function method(array $s): string
+    {
+        return ($s['passkey_id'] ?? null) !== null ? 'code_and_passkey' : (string) $s['method'];
+    }
+
+    /** @param array<string, mixed> $s */
+    private function methodOf(\PDO $pdo, array $s): string
+    {
+        if (!\array_key_exists('passkey_id', $s)) {
+            $s['passkey_id'] = $this->row($pdo, 'SELECT passkey_id FROM auth_passkey_sessions WHERE session_id = :id', ['id' => $s['session_id']])['passkey_id'] ?? null;
+        }
+
+        return self::method($s);
     }
 
     /** @param array<string, mixed> $r @return array<string, mixed> */
