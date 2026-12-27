@@ -691,6 +691,42 @@ final class PhoneAuth implements PhoneAuthentication, PersonPhones, Passkeys
         });
     }
 
+    /**
+     * D68, phones erased last (ErasureAddresses): every phone the PERSON bound, active or retired, as sms and
+     * whatsapp, and their recovery email, for Core to give the Silo erasers. Empty after AuthFinalEraser.
+     *
+     * @return list<Recipient>
+     */
+    public function erasureAddresses(SiloContext $operator, Id $personId): array
+    {
+        if ($personId->type !== IdType::Person) {
+            throw ContractViolation::validation('A PERSON id is required.');
+        }
+
+        return $this->hub->run($operator, function (WorkTransaction $tx) use ($personId): array {
+            $pdo = $tx->connection();
+            $phones = $pdo->prepare('SELECT subject, phone_fingerprint, phone_sealed FROM auth_phone_bindings WHERE person_id = :p ORDER BY binding_id');
+            $phones->execute(['p' => $personId->value]);
+            $out = [];
+            $seen = [];
+            foreach ($phones->fetchAll(\PDO::FETCH_ASSOC) as $b) {
+                $phone = $this->keys->open(\is_resource($b['phone_sealed']) ? stream_get_contents($b['phone_sealed']) : $b['phone_sealed'],
+                    $b['subject'] . ':' . $b['phone_fingerprint']);
+                if (!isset($seen[$phone])) {
+                    $seen[$phone] = true;
+                    $out[] = Recipient::of('sms', $phone);
+                    $out[] = Recipient::of('whatsapp', $phone);
+                }
+            }
+            $email = $this->row($pdo, 'SELECT email_sealed FROM auth_recovery_emails WHERE person_id = :p', ['p' => $personId->value]);
+            if ($email !== null) {
+                $out[] = Recipient::of('email', $this->keys->open($email['email_sealed'], 'email:' . $personId->value));
+            }
+
+            return $out;
+        });
+    }
+
     /** Asked through Core's PERSON directory as the context's principal: a Policy that may not read PERSONAs here answers false. */
     public function holdsPersona(SiloContext $context, Id $personId): bool
     {

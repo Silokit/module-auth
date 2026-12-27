@@ -188,14 +188,30 @@ final class PasskeyPgTest extends PgTestCase
         };
         self::assertSame([], array_keys(array_filter($rows($person), static fn (int $n): bool => $n === 0)), 'every kind is there to erase');
 
-        $eraser = (new \ReflectionClass(\SiloKit\Auth\AuthModule::class))->newInstanceWithoutConstructor()->personErasers()[0];
+        $module = (new \ReflectionClass(\SiloKit\Auth\AuthModule::class))->newInstanceWithoutConstructor();
+        $eraser = $module->personErasers()[0];
         $subject = new \SiloKit\Contracts\Identity\ErasureSubject(Id::of(IdType::Person, $person), Id::generate(IdType::Tombstone), 'hub', null, [], 'za-popia-2026');
         $work = new \SiloKit\Core\Postgres\PgHubWork(static fn (): \PDO => self::$hub, $this->clock);
         $report = $work->run($this->app, static fn ($tx) => $eraser->erase($tx, $subject))->toContract($subject);
         self::assertContract($report, 'identity/erasure-report');
         $erased = array_column($report['records'], 'erased', 'kind');
-        self::assertSame([1, 2, 1, 1, 1], [$erased['phone_binding'], $erased['session'], $erased['passkey'], $erased['passkey_handle'], $erased['device']]);
+        self::assertSame([2, 1, 1, 1], [$erased['session'], $erased['passkey'], $erased['passkey_handle'], $erased['device']]);
+        self::assertSame(1, array_column($report['records'], 'retained', 'kind')['phone_binding'], 'phones erased last');
+        self::assertSame(['auth_phone_bindings' => 1], array_filter($rows($person)), 'only the phone binding is left, retired');
+        self::assertSame('retired', self::$hub->query("SELECT status FROM auth_phone_bindings WHERE person_id = '{$person}'")->fetchColumn());
+        self::assertNull($this->auth->phoneOf($this->app, Id::of(IdType::Person, $person), 'sms'), 'it is no longer sent to');
+        $this->clientSession($phone, 'device-' . bin2hex(random_bytes(6)));
+        self::assertNotSame($person, self::$hub->query("SELECT person_id FROM auth_phone_bindings WHERE status = 'active' AND masked_phone = (SELECT masked_phone FROM auth_phone_bindings WHERE person_id = '{$person}')")->fetchColumn() ?: null,
+            'the phone signs in as someone new');
+        self::assertSame(["sms:{$phone}", "whatsapp:{$phone}"],
+            array_map(static fn ($r): string => $r->channel . ':' . $r->value(), $this->auth->erasureAddresses($this->app, Id::of(IdType::Person, $person))));
+
+        $final = $module->personErasers()[1];
+        self::assertSame('hub_final', $final->scope());
+        $last = $work->run($this->app, static fn ($tx) => $final->erase($tx, $subject))->toContract($subject);
+        self::assertSame(1, array_column($last['records'], 'erased', 'kind')['phone_binding']);
         self::assertSame(0, array_sum($rows($person)), 'nothing of theirs is left');
+        self::assertSame([], $this->auth->erasureAddresses($this->app, Id::of(IdType::Person, $person)));
         self::assertSame(0, (int) self::$hub->query("SELECT count(*) FROM auth_passkey_sessions s LEFT JOIN auth_sessions x ON x.session_id = s.session_id WHERE x.session_id IS NULL")->fetchColumn());
         self::assertNotSame(0, array_sum($rows($other)), 'someone else keeps theirs');
 

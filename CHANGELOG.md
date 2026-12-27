@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Phones erased last (D68, contracts `6bd431b`).** Module 0.5.0. The Hub step now retires the PERSON's phone
+  bindings instead of deleting them: they no longer sign in or receive messages, and the phone may be bound again
+  at once. The bindings and the recovery email are reported as retained. `AuthFinalEraser` (scope `hub_final`)
+  deletes them once every Silo is erased. `AuthModule` implements `ErasureAddresses` through
+  `PhoneAuth::erasureAddresses`: every phone bound, as `sms` and `whatsapp`, and the recovery email, for Core to give
+  the Silo erasers. Needs module-core `ecb92b8`. 40/40 (PostgreSQL included).
+
 - **PERSON erasure (D68, contracts pinned at `7ddaec7`).** Module 0.4.0, manifest `personal_data: true`;
   `AuthModule` provides `AuthPersonEraser` (Hub scope, rule authentication.erasure): the PERSON's phone bindings,
   recovery email, recoveries, devices, sessions and refresh tokens, passkeys with their user handle, passkey

@@ -8,7 +8,10 @@ use SiloKit\Contracts\Authentication\Passkeys;
 use SiloKit\Contracts\Authentication\PersonPhones;
 use SiloKit\Contracts\Authentication\PhoneAuthentication;
 use SiloKit\Contracts\Communications\Messages;
+use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Error\ContractViolation;
+use SiloKit\Contracts\Identifier\Id;
+use SiloKit\Contracts\Identity\ErasureAddresses;
 use SiloKit\Contracts\Identity\ProvidesPersonErasers;
 use SiloKit\Contracts\Module\Extension;
 use SiloKit\Contracts\Module\HubServices;
@@ -24,7 +27,7 @@ use SiloKit\Contracts\Module\Services;
  * (vault://auth), never silokit.yaml: secrets.master, at least 32 bytes, from which every key is derived.
  * Hub migrations: database/migrations/hub, run with Operations::migrateHubModule('auth', …).
  */
-final class AuthModule implements Provider, Extension, ProvidesPersonErasers
+final class AuthModule implements Provider, Extension, ProvidesPersonErasers, ErasureAddresses
 {
     /** @param PersonPhones $personPhones a PERSON's phone for module-communications only (D62), never for an application */
     private function __construct(public readonly PhoneAuthentication $phone, public readonly PersonPhones $personPhones, public readonly Passkeys $passkeys)
@@ -67,7 +70,13 @@ final class AuthModule implements Provider, Extension, ProvidesPersonErasers
     /** D68: phones, emails, sessions, devices and passkeys go with the PERSON (rule authentication.erasure). */
     public function personErasers(): array
     {
-        return [new AuthPersonEraser()];
+        return [new AuthPersonEraser(), new AuthFinalEraser()];
+    }
+
+    /** D68, phones erased last: the PERSON's addresses for Silo erasers, until the final Hub step. */
+    public function erasureAddresses(SiloContext $operator, Id $personId): array
+    {
+        return $this->personPhones instanceof PhoneAuth ? $this->personPhones->erasureAddresses($operator, $personId) : [];
     }
 
     /** The module's Hub migrations, for Operations::migrateHubModule('auth', …). */
