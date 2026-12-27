@@ -2,6 +2,8 @@
 
 ## Unreleased (0.1.0-dev)
 
+- Manifest: requires `communications` `^0.2` (0.2.0 adds the D68 eraser; `^0.1` no longer matched it).
+
 - **Phones erased last (D68, contracts `6bd431b`).** Module 0.5.0. The Hub step now retires the PERSON's phone
   bindings instead of deleting them: they no longer sign in or receive messages, and the phone may be bound again
   at once. The bindings and the recovery email are reported as retained. `AuthFinalEraser` (scope `hub_final`)
