@@ -2,6 +2,9 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Fix: a delegation's expiry is kept in whole seconds**, as its `created_at` is. An expiry with microseconds exactly
+  `max_days` ahead (the bundle's consent at 30 days) broke the table's 30-day check and failed with a 500. 50/50.
+
 - **D73: `AgentAuth::clients()`**, the Admin's agent list (AG1, AG7): newest first, optionally of one status, each with the
   people holding a live delegation and its last use; Policy READ on `auth_agent_client`. 49/49 on PostgreSQL 16.
 

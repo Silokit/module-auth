@@ -166,6 +166,9 @@ final class AgentAuth implements AgentDelegations
             throw ContractViolation::validation('An authorization request is a code request with PKCE S256, a state and scopes the application declares (D73 AG2, AG4).');
         }
         $now = $this->now();
+        // Whole seconds, as created_at is: an expiry with microseconds, exactly max_days ahead, would otherwise break the
+        // table's 30-day check by a fraction of a second.
+        $expiresAt = new \DateTimeImmutable('@' . $expiresAt->getTimestamp());
         $max = $now->value->getTimestamp() + $config['max_days'] * 86400;
         if (!DelegationRules::windowValid($now->value, $expiresAt) || $expiresAt->getTimestamp() > $max) {
             throw ContractViolation::validation("A delegation lasts at most {$config['max_days']} days (D73 AG3).");

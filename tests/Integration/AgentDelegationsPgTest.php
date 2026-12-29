@@ -166,6 +166,17 @@ final class AgentDelegationsPgTest extends PgTestCase
             'code_challenge_method' => 'S256'], $this->clock->now()->value->modify('+1 day')), 'a service does not delegate for anyone');
     }
 
+    public function testAnExpiryWithMicrosecondsExactlyThirtyDaysAheadIsKeptInWholeSeconds(): void
+    {
+        $clientId = $this->client()['agent_client_id'];
+        [, $challenge] = self::pkce();
+        $out = $this->agents->authorize(Contexts::persona(['client']), ['response_type' => 'code', 'client_id' => $clientId, 'redirect_uri' => self::REDIRECT,
+            'scope' => ['shop:orders.read'], 'state' => bin2hex(random_bytes(12)), 'code_challenge' => $challenge, 'code_challenge_method' => 'S256'],
+            \DateTimeImmutable::createFromFormat('U.u', $this->clock->now()->value->getTimestamp() + 30 * 86400 . '.654321'));
+        self::assertSame(30 * 86400, strtotime($out['delegation']['expires_at']) - strtotime($out['delegation']['created_at']));
+        self::assertStringNotContainsString('.654321', $out['delegation']['expires_at']);
+    }
+
     public function testRefreshRotatesAndAnOldRefreshTokenEndsTheChain(): void
     {
         [$tokens] = $this->delegated();
