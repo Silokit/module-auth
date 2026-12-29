@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SiloKit\Auth;
 
+use SiloKit\Contracts\Authentication\AgentDelegations;
 use SiloKit\Contracts\Authentication\Passkeys;
 use SiloKit\Contracts\Authentication\PersonPhones;
 use SiloKit\Contracts\Authentication\PhoneAuthentication;
@@ -30,7 +31,9 @@ use SiloKit\Contracts\Module\Services;
 final class AuthModule implements Provider, Extension, ProvidesPersonErasers, ErasureAddresses
 {
     /** @param PersonPhones $personPhones a PERSON's phone for module-communications only (D62), never for an application */
-    private function __construct(public readonly PhoneAuthentication $phone, public readonly PersonPhones $personPhones, public readonly Passkeys $passkeys)
+    /** @param AgentDelegations $agents agents acting for a person (D73); works only when auth.agents declares the application's scopes */
+    private function __construct(public readonly PhoneAuthentication $phone, public readonly PersonPhones $personPhones, public readonly Passkeys $passkeys,
+        public readonly AgentDelegations $agents)
     {
     }
 
@@ -61,13 +64,16 @@ final class AuthModule implements Provider, Extension, ProvidesPersonErasers, Er
         }
         unset($config['secrets']);
 
+        $keys = new Keys($master);
+        $authConfig = AuthConfig::from($config, $services->environment() !== 'production');
         $auth = new PhoneAuth($services->hubWork(), $services->ownSessionAuthorization(), $messages, $services->persons(),
-            $services->signals(), $services->clock(), new Keys($master), AuthConfig::from($config, $services->environment() !== 'production'));
+            $services->signals(), $services->clock(), $keys, $authConfig);
+        $agents = new AgentAuth($services->hubWork(), $services->ownSessionAuthorization(), $services->signals(), $services->clock(), $keys, $authConfig);
 
-        return new self($auth, $auth, $auth);
+        return new self($auth, $auth, $auth, $agents);
     }
 
-    /** D68: phones, emails, sessions, devices and passkeys go with the PERSON (rule authentication.erasure). */
+    /** D68: phones, emails, sessions, devices, passkeys and agent delegations go with the PERSON (rule authentication.erasure). */
     public function personErasers(): array
     {
         return [new AuthPersonEraser(), new AuthFinalEraser()];

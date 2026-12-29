@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiloKit\Auth;
 
 use SiloKit\Contracts\Authentication\AuthenticationRules as Rules;
+use SiloKit\Contracts\Authentication\DelegationScope;
 use SiloKit\Contracts\Error\ContractViolation;
 
 /**
@@ -68,6 +69,8 @@ final readonly class AuthConfig
         public array $texts,
         public array $assurance = [],
         public ?array $passkeys = null,
+        /** @var array{scopes: list<DelegationScope>, max_days: int, code_seconds: int, per_delegation_minute: int, per_client_minute: int}|null D73 */
+        public ?array $agents = null,
     ) {
     }
 
@@ -130,7 +133,46 @@ final readonly class AuthConfig
             throw ContractViolation::validation('auth.sessions requires phishing_resistant somewhere, so auth.passkeys must be configured.');
         }
 
-        return new self($policy, $limits, $sessions, $assertions, $kid, $texts, $assurance, $passkeys);
+        return new self($policy, $limits, $sessions, $assertions, $kid, $texts, $assurance, $passkeys,
+            isset($config['agents']) ? self::agents(self::map($config, 'agents')) : null);
+    }
+
+    /**
+     * D73: the application's delegation scopes and the agents' limits. Without this section agents can't be delegated to.
+     *
+     * @param array<string, mixed> $a
+     * @return array{scopes: list<DelegationScope>, max_days: int, code_seconds: int, per_delegation_minute: int, per_client_minute: int}
+     */
+    private static function agents(array $a): array
+    {
+        $out = ['max_days' => 30, 'code_seconds' => 60, 'per_delegation_minute' => 60, 'per_client_minute' => 600];
+        $bounds = ['max_days' => [1, 30], 'code_seconds' => [30, 600], 'per_delegation_minute' => [1, 10000], 'per_client_minute' => [1, 100000]];
+        if (array_diff(array_keys($a), ['scopes', ...array_keys($bounds)]) !== []) {
+            throw ContractViolation::validation('auth.agents names scopes, ' . implode(', ', array_keys($bounds)) . '.');
+        }
+        foreach ($bounds as $name => [$lo, $hi]) {
+            $v = $a[$name] ?? $out[$name];
+            if (!\is_int($v) || $v < $lo || $v > $hi) {
+                throw ContractViolation::validation("auth.agents.{$name} is an integer from {$lo} to {$hi}.");
+            }
+            $out[$name] = $v;
+        }
+        $scopes = [];
+        foreach (\is_array($a['scopes'] ?? null) ? $a['scopes'] : [] as $s) {
+            if (!\is_array($s) || array_diff(array_keys($s), ['scope', 'consent_text', 'covers']) !== [] || !\is_array($s['covers'] ?? null)) {
+                throw ContractViolation::validation('auth.agents.scopes are {scope, consent_text, covers: [{action, resource_type}]}.');
+            }
+            $scope = new DelegationScope((string) ($s['scope'] ?? ''), (string) ($s['consent_text'] ?? ''), array_values($s['covers'])); // refuses never-delegable covers (AG5)
+            if (isset($scopes[$scope->scope])) {
+                throw ContractViolation::validation("auth.agents.scopes names {$scope->scope} twice.");
+            }
+            $scopes[$scope->scope] = $scope;
+        }
+        if ($scopes === []) {
+            throw ContractViolation::validation('auth.agents.scopes declares at least one scope.');
+        }
+
+        return ['scopes' => array_values($scopes)] + $out;
     }
 
     public function sessionSeconds(string $audience, string $channel): ?int

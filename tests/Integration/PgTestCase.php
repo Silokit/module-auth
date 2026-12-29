@@ -6,6 +6,7 @@ namespace SiloKit\Auth\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use SiloKit\Auth\AgentAuth;
 use SiloKit\Auth\AuthConfig;
 use SiloKit\Auth\Keys;
 use SiloKit\Auth\PhoneAuth;
@@ -36,6 +37,7 @@ abstract class PgTestCase extends TestCase
     protected CapturedMessages $messages;
     protected RecordedSignals $signals;
     protected RolePolicy $policy;
+    protected AgentAuth $agents;
     protected EchoResolver $resolver;
     protected PhoneAuth $auth;
     protected PgPersonDirectory $persons;
@@ -67,6 +69,8 @@ abstract class PgTestCase extends TestCase
         // PERSON erasure (D68) deletes the PERSON's rows.
         $admin->exec('GRANT DELETE ON auth_passkey_grants, auth_passkey_challenges, auth_passkey_sessions, auth_refresh_tokens, auth_sessions, auth_passkeys,
             auth_passkey_handles, auth_passkey_enrollments, auth_devices, auth_recoveries, auth_phone_bindings TO ' . self::$role);
+        // D73: refresh tokens rotate, codes and delegations go with the PERSON, minute counts older than an hour go.
+        $admin->exec('GRANT DELETE ON auth_agent_codes, auth_agent_refresh_tokens, auth_delegations, auth_agent_usage TO ' . self::$role);
         self::$hub = self::connect(self::withDb($dsn, self::$db), self::$role, self::$password);
     }
 
@@ -96,12 +100,20 @@ abstract class PgTestCase extends TestCase
         $this->resolver ??= new EchoResolver();
         $hub = static fn (): \PDO => self::$hub;
         $this->persons = new PgPersonDirectory($hub, $this->resolver, $this->policy, $this->clock);
+        $authConfig = AuthConfig::from($config + [
+            'policy' => ['code_length' => 4, 'max_attempts' => 3],
+            'sessions' => [['audience' => 'client', 'channel' => 'whatsapp', 'seconds' => 2592000],
+                ['audience' => 'client', 'channel' => 'web', 'seconds' => 604800], ['audience' => 'admin', 'channel' => 'web', 'seconds' => 28800]],
+            'agents' => ['per_delegation_minute' => 5, 'scopes' => [
+                ['scope' => 'shop:orders.read', 'consent_text' => 'See your orders', 'covers' => [['action' => 'READ', 'resource_type' => 'order']]],
+                ['scope' => 'shop:orders.write', 'consent_text' => 'Place orders for you', 'covers' => [['action' => 'CREATE', 'resource_type' => 'order'],
+                    ['action' => 'CANCEL', 'resource_type' => 'order']]],
+            ]],
+        ]);
+        $keys = new Keys(str_repeat('k', 32));
         $this->auth = new PhoneAuth(new PgHubWork($hub, $this->clock), $this->policy, $this->messages, $this->persons, $this->signals, $this->clock,
-            new Keys(str_repeat('k', 32)), AuthConfig::from($config + [
-                'policy' => ['code_length' => 4, 'max_attempts' => 3],
-                'sessions' => [['audience' => 'client', 'channel' => 'whatsapp', 'seconds' => 2592000],
-                    ['audience' => 'client', 'channel' => 'web', 'seconds' => 604800], ['audience' => 'admin', 'channel' => 'web', 'seconds' => 28800]],
-            ]));
+            $keys, $authConfig);
+        $this->agents = new AgentAuth(new PgHubWork($hub, $this->clock), $this->policy, $this->signals, $this->clock, $keys, $authConfig);
     }
 
     protected static function connect(string $dsn, string $user, string $password): \PDO

@@ -2,6 +2,22 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Agents acting for a person (D73 AG1–AG8, contracts `9e02415`).** Module 0.6.0, capability `auth.agents`
+  (`AgentDelegations` 0.1.0), new class `AgentAuth`, Hub migration `0004_agent_delegations`. Agents register
+  themselves as public clients with https redirects and start unverified; blocking one ends every delegation it
+  holds. The person consents on the application's own page and gets a single-use code bound to PKCE S256 and the
+  redirect (60 s by default). Delegations last at most `auth.agents.max_days` (≤ 30) and are checked live by
+  `verifyAgentAccess`, which returns the claims and a `PolicyDelegation` for `SiloContext::forAgent()`. Agent tokens
+  have audience and channel `agent`, `amr` `delegated`, `act` {client, dlg} and `scp`; refresh tokens rotate, and an
+  old one ends the chain. A code used twice stops what it issued from refreshing. Requests are counted per
+  delegation and per client by the minute (RATE_LIMITED). Every bad code, verifier or token is the same
+  UNAUTHENTICATED. Erasure deletes the PERSON's delegations with their codes and refresh tokens. Config: `auth.agents`
+  declares the application's scopes (`<app>:<name>`, consent text, covers; never-delegable covers refused); without
+  it agents are off. *Setup:* the role needs DELETE on `auth_agent_codes`, `auth_agent_refresh_tokens`,
+  `auth_delegations`, `auth_agent_usage`. Policy actions: REGISTER, READ, SET_STATUS (sensitive) on
+  `auth_agent_client`; DELEGATE, EXCHANGE, REFRESH, VERIFY, READ, REVOKE_OWN, REVOKE on `auth_delegation`. 48/48 on
+  PostgreSQL 16.
+
 - Manifest: requires `communications` `^0.2` (0.2.0 adds the D68 eraser; `^0.1` no longer matched it).
 
 - **Phones erased last (D68, contracts `6bd431b`).** Module 0.5.0. The Hub step now retires the PERSON's phone

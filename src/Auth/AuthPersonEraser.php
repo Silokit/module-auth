@@ -20,6 +20,10 @@ final class AuthPersonEraser implements PersonEraser
 {
     /** [kind, SQL]: in foreign-key order. :p is the person id. */
     private const STEPS = [
+        // D73 AG7: an erased PERSON's delegations go, with their codes and refresh tokens.
+        ['agent_code', 'DELETE FROM auth_agent_codes WHERE delegation_id IN (SELECT delegation_id FROM auth_delegations WHERE person_id = :p)'],
+        ['agent_refresh_token', 'DELETE FROM auth_agent_refresh_tokens WHERE delegation_id IN (SELECT delegation_id FROM auth_delegations WHERE person_id = :p)'],
+        ['delegation', 'DELETE FROM auth_delegations WHERE person_id = :p'],
         ['passkey_grant', 'DELETE FROM auth_passkey_grants WHERE person_id = :p'],
         ['passkey_challenge', 'DELETE FROM auth_passkey_challenges WHERE person_id = :p'],
         ['passkey_session', 'DELETE FROM auth_passkey_sessions WHERE session_id IN (SELECT session_id FROM auth_sessions WHERE person_id = :p)
