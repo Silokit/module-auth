@@ -2,6 +2,9 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **D73: `AgentAuth::clients()`**, the Admin's agent list (AG1, AG7): newest first, optionally of one status, each with the
+  people holding a live delegation and its last use; Policy READ on `auth_agent_client`. 49/49 on PostgreSQL 16.
+
 - **D73: `AgentAuth::scopes()` and `maxDays()`** from `auth.agents`, for the consent page. 48/48 on PostgreSQL 16.
 
 - **Agents acting for a person (D73 AG1–AG8, contracts `9e02415`).** Module 0.6.0, capability `auth.agents`

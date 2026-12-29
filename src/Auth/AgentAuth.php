@@ -126,6 +126,28 @@ final class AgentAuth implements AgentDelegations
         });
     }
 
+    /** AG1, AG7: the agent clients for the Admin, newest first, each with its people and when it was last used. */
+    public function clients(SiloContext $admin, ?AgentClientStatus $status = null, int $limit = 100): array
+    {
+        if ($limit < 1 || $limit > 500) {
+            throw ContractViolation::validation('An agent list is 1 to 500 clients long.');
+        }
+        $this->check($admin, 'READ', 'auth_agent_client', null);
+
+        return $this->run($admin, function (WorkTransaction $tx) use ($status, $limit): array {
+            $rows = $this->rows($tx->connection(), 'SELECT c.*,
+                    (SELECT count(DISTINCT d.person_id) FROM auth_delegations d WHERE d.agent_client_id = c.agent_client_id
+                        AND d.revoked_at IS NULL AND d.expires_at > :now) AS people,
+                    (SELECT max(d.last_used_at) FROM auth_delegations d WHERE d.agent_client_id = c.agent_client_id) AS last_used
+                FROM auth_agent_clients c WHERE (CAST(:any AS text) IS NULL OR c.status = :status)
+                ORDER BY c.registered_at DESC, c.agent_client_id DESC LIMIT ' . $limit,
+                ['now' => $this->now()->toString(), 'any' => $status?->value, 'status' => $status?->value]);
+
+            return array_map(fn (array $r): array => ['client' => $this->clientDoc($r), 'people' => (int) $r['people'],
+                'last_used_at' => $r['last_used'] === null ? null : self::ts($r['last_used'])], $rows);
+        });
+    }
+
     /** AG2: the person, signed in on the application's own page, says yes. */
     public function authorize(SiloContext $person, array $request, \DateTimeImmutable $expiresAt): array
     {

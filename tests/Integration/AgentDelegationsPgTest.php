@@ -212,6 +212,35 @@ final class AgentDelegationsPgTest extends PgTestCase
         self::refused(ErrorCode::Unauthenticated, fn () => $this->agents->refresh($this->app, $tokens['refresh']['token']), 'expired');
     }
 
+    public function testTheAdminListsAgentsWithTheirPeopleAndLastUse(): void
+    {
+        [$tokens, , $used] = $this->delegated();
+        $this->consent($used); // a second person allows the same agent
+        $this->agents->verifyAgentAccess($this->app, $tokens['access']['token']);
+        $quiet = $this->client()['agent_client_id'];
+        $mine = static function (array $list) use ($used, $quiet): array {
+            $out = [];
+            foreach ($list as $e) {
+                self::assertContract($e['client'], 'authentication/agent-client');
+                if (\in_array($e['client']['agent_client_id'], [$used, $quiet], true)) {
+                    $out[$e['client']['agent_client_id']] = [$e['people'], $e['last_used_at'] !== null];
+                }
+            }
+
+            return $out;
+        };
+
+        self::assertSame([$quiet => [0, false], $used => [2, true]], $mine($this->agents->clients($this->app, null, 500)), 'newest first');
+        self::assertSame([$used => [2, true]], array_intersect_key($mine($this->agents->clients($this->app, AgentClientStatus::Unverified, 500)), [$used => 1]));
+
+        $this->agents->setClientStatus($this->app, Id::of(IdType::AgentClient, $used), AgentClientStatus::Blocked, 'Spam');
+        self::assertSame([$used => [0, true]], $mine($this->agents->clients($this->app, AgentClientStatus::Blocked, 500)),
+            'only blocked ones; blocking ended its delegations');
+        self::refused(ErrorCode::PolicyDenied, fn () => $this->agents->clients(Contexts::persona(['client'])), 'a person may not list agents');
+        $this->expectException(ContractViolation::class);
+        $this->agents->clients($this->app, null, 501);
+    }
+
     public function testRequestsAreCountedPerDelegation(): void
     {
         [$tokens] = $this->delegated();
