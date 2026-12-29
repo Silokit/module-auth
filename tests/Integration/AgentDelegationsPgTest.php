@@ -149,6 +149,8 @@ final class AgentDelegationsPgTest extends PgTestCase
 
     public function testConsentNamesDeclaredScopesAtMostThirtyDaysAndOnlyThePersonGivesIt(): void
     {
+        self::assertSame(['shop:orders.read', 'shop:orders.write'], array_map(static fn ($s): string => $s->scope, $this->agents->scopes()), 'for the consent page');
+        self::assertSame(30, $this->agents->maxDays());
         $clientId = $this->client()['agent_client_id'];
         foreach ([[['shop:payouts.write'], 30], [['shop:orders.read'], 31]] as [$scopes, $days]) {
             try {

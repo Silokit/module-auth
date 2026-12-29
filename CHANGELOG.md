@@ -2,6 +2,8 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **D73: `AgentAuth::scopes()` and `maxDays()`** from `auth.agents`, for the consent page. 48/48 on PostgreSQL 16.
+
 - **Agents acting for a person (D73 AG1–AG8, contracts `9e02415`).** Module 0.6.0, capability `auth.agents`
   (`AgentDelegations` 0.1.0), new class `AgentAuth`, Hub migration `0004_agent_delegations`. Agents register
   themselves as public clients with https redirects and start unverified; blocking one ends every delegation it

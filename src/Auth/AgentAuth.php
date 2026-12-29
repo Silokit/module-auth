@@ -52,6 +52,16 @@ final class AgentAuth implements AgentDelegations
     ) {
     }
 
+    public function scopes(): array
+    {
+        return $this->config->agents['scopes'] ?? [];
+    }
+
+    public function maxDays(): int
+    {
+        return $this->config->agents['max_days'] ?? 30;
+    }
+
     public function registerClient(SiloContext $caller, array $request): array
     {
         self::only($request, ['client_name', 'client_uri', 'redirect_uris', 'grant_types', 'token_endpoint_auth_method'], ['client_name', 'redirect_uris']);
